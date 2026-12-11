@@ -4,36 +4,90 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Top 50 Leaderboard</title>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Roboto:wght@400;500;700&family=DM+Sans:wght@700&family=Inter:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/odometer.js/0.4.8/themes/odometer-theme-default.min.css" />
   </head>
   <body>
-    <main class="leaderboard-shell">
-      <header class="page-header">
-        <div>
-          <p class="eyebrow">FYSC LIVE RANKINGS</p>
-          <h1>Discord FYSC - Season 6 - Top 50 Leaderboard | Read description for instructions</h1>
+    <div class="frame" id="frame">
+      <header class="header">
+        <div class="title-block">
+          <div class="title"><b>FYSC</b> TOP 50 LEADERBOARD</div>
+          <div class="title-sub">
+            <div class="title-tag">SEASON 6 &middot; LIVE RANKINGS</div>
+          </div>
         </div>
-        <div class="header-tools">
-          <div id="battle-panel" class="battle-panel" aria-label="Channel battle comparison">
-            <span class="music-label">BATTLE</span>
-            <div id="battle-content" class="battle-content">Waiting for channels…</div>
+        <div class="stats" id="header-stats">
+          <div class="stats-line">
+            <span id="stat-channels">--</span> CHANNELS<span class="sep">|</span><span id="stat-total">--</span> TOTAL SUBSCRIBERS
           </div>
-          <div id="growth-panel" class="growth-panel" aria-label="Top three fastest growing players">
-            <span class="music-label">FASTEST GROWING</span>
-            <div id="growth-list" class="growth-list"></div>
+          <div class="ticker-row">
+            <div class="ticker"><div class="ticker-track" id="ticker-track"></div></div>
           </div>
-          <iframe
-            class="hidden-ncs-player"
-            title="NoCopyrightSounds playlist"
-            src="https://www.youtube.com/embed?listType=playlist&list=PL1rcvJR5LYrrz1XiNaDN&autoplay=1&loop=1&controls=0&rel=0"
-            allow="autoplay; encrypted-media"
-            aria-hidden="true"></iframe>
         </div>
       </header>
-      <div id="grid" class="grid"></div>
+
+      <div class="grid-wrap" id="grid-wrap">
+        <div class="grid" id="grid"></div>
+      </div>
+
+      <!-- Alternates between the fastest growing row and the battle bar,
+           like scene_main.html's bottom-stage. -->
+      <div class="bottom-stage">
+        <div class="panel is-active" id="panel-fastest">
+          <div class="fastest-label">FASTEST GROWING CHANNELS</div>
+          <div class="fastest-row" id="growth-list"></div>
+        </div>
+        <div class="panel" id="panel-battle">
+          <div class="battle">
+            <div class="battle-side" id="battle-upper">
+              <div class="rank-box"><h4 class="rank-text"></h4></div>
+              <img class="battle-avatar" alt="" referrerpolicy="no-referrer" hidden />
+              <div class="battle-info">
+                <div class="battle-name"></div>
+                <div class="battle-count"></div>
+              </div>
+            </div>
+            <div class="battle-gap">
+              <span class="gap-pill"><span class="gap-rank" id="gap-rank-upper"></span>SUB GAP<span class="gap-rank" id="gap-rank-lower"></span></span>
+              <div class="battle-gap-count" id="gap-count"></div>
+            </div>
+            <div class="battle-side is-right" id="battle-lower">
+              <div class="battle-info">
+                <div class="battle-name"></div>
+                <div class="battle-count"></div>
+              </div>
+              <img class="battle-avatar" alt="" referrerpolicy="no-referrer" hidden />
+              <div class="rank-box"><h4 class="rank-text"></h4></div>
+            </div>
+            <div class="battle-eta">
+              <div class="eta-view">
+                <div class="eta-head">
+                  <span class="eta-label">ESTIMATED TIME UNTIL RANK CHANGE :</span>
+                </div>
+                <div class="eta-box"><b id="eta-d">--</b><small>DAY</small></div>
+                <div class="eta-box"><b id="eta-h">--</b><small>HRS</small></div>
+                <div class="eta-box"><b id="eta-m">--</b><small>MIN</small></div>
+                <div class="eta-box"><b id="eta-s">--</b><small>SEC</small></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div id="error" class="error" hidden></div>
-    </main>
+
+      <span id="battle-content" hidden></span>
+      <iframe
+        class="hidden-ncs-player"
+        title="NoCopyrightSounds playlist"
+        src="https://www.youtube.com/embed?listType=playlist&list=PL1rcvJR5LYrrz1XiNaDN&autoplay=1&loop=1&controls=0&rel=0"
+        allow="autoplay; encrypted-media"
+        aria-hidden="true"></iframe>
+    </div>
     <script>
   window.LEADERBOARD_GROWTH_EFFECTS = [
     {

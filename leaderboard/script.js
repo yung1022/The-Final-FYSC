@@ -1,6 +1,10 @@
+// An explicit override always wins (e.g. window.LEADERBOARD_API_URL in the HTML).
+// Otherwise fetch the API from the same origin the page was served from -- so
+// hosting the folder (leaderboard/host.js) needs no configuration. Opened as a
+// bare file:// page, fall back to the usual local API port.
 const DEFAULT_API_URL =
   window.LEADERBOARD_API_URL ||
-  (location.hostname === 'localhost' || location.hostname === '127.0.0.1'
+  (location.protocol === 'file:'
     ? 'http://localhost:3000/api/leaderboard/top50'
     : '/api/leaderboard/top50');
 
@@ -11,10 +15,47 @@ if (!offlineGrowth || !battleBoard) {
   throw new Error('offline-growth.js and battle-board.js must be loaded before script.js');
 }
 
+const frameEl = document.getElementById('frame');
+const gridWrapEl = document.getElementById('grid-wrap');
 const grid = document.getElementById('grid');
 const errorEl = document.getElementById('error');
+const tickerTrackEl = document.getElementById('ticker-track');
+const statChannelsEl = document.getElementById('stat-channels');
+const statTotalEl = document.getElementById('stat-total');
+// Fastest-growing row (bottom-stage panel 1).
 const growthListEl = document.getElementById('growth-list');
-const battleContentEl = document.getElementById('battle-content');
+// Battle bar (bottom-stage panel 2).
+const panelFastestEl = document.getElementById('panel-fastest');
+const panelBattleEl = document.getElementById('panel-battle');
+const battleUpperEl = document.getElementById('battle-upper');
+const battleLowerEl = document.getElementById('battle-lower');
+const gapCountEl = document.getElementById('gap-count');
+const gapRankUpperEl = document.getElementById('gap-rank-upper');
+const gapRankLowerEl = document.getElementById('gap-rank-lower');
+const etaDEl = document.getElementById('eta-d');
+const etaHEl = document.getElementById('eta-h');
+const etaMEl = document.getElementById('eta-m');
+const etaSEl = document.getElementById('eta-s');
+// Fits the fixed 1920x1080 frame into the window (scene_main.html fitFrame).
+function fitFrame(){
+  if (!frameEl) return;
+  const scale = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
+  frameEl.style.transform = `scale(${scale})`;
+  frameEl.style.left = `${Math.max(0, (window.innerWidth - 1920 * scale) / 2)}px`;
+  frameEl.style.top = `${Math.max(0, (window.innerHeight - 1080 * scale) / 2)}px`;
+}
+// Scales the 1935px-wide chart down to the room the header and bottom stage
+// leave, and centers it (scene_main.html's fitGrid).
+function fitGrid(){
+  if (!grid || !gridWrapEl) return;
+  const availW = gridWrapEl.clientWidth;
+  const availH = gridWrapEl.clientHeight;
+  if (!availW || !availH) return;
+  const scale = Math.min(availW / grid.offsetWidth, availH / grid.offsetHeight);
+  const x = (availW - grid.offsetWidth * scale) / 2;
+  const y = (availH - grid.offsetHeight * scale) / 2;
+  grid.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+}
 let previousRanks = new Map();
 let previousDisplayedValues = new Map();
 let hasLoadedOnce = false;
@@ -25,10 +66,10 @@ const subscriberHistory = new Map();
 const GRAPH_MAX_POINTS = 200;
 const TOP_CELL_COUNT = 50;
 const BATTLE_REFRESH_MS = 1000;
-const BATTLE_ROW_WINNER_CLASS = 'battle-winner';
-const BATTLE_ROW_CHASER_CLASS = 'battle-chaser';
 const BATTLE_FOCUS_CLASS = 'battle-focus';
 const ACCELERATING_CLASS = 'accelerating';
+const PANEL_ROTATE_MS = 12000;
+let activePanel = 'fastest';
 
 /**
  * Minimum trend sample count and the minimum required acceleration rate before
@@ -158,33 +199,13 @@ function createOdometer(value, previousValue){
   return odometer;
 }
 
-function createGraph(key, value){
+// Records a count for the per-player trend history the accelerating
+// highlight reads (recordHistory in updatePlayerCard / createCell callers).
+function pushHistory(key, value){
   const history = subscriberHistory.get(key) || [];
   history.push(value);
   subscriberHistory.set(key, history.slice(-GRAPH_MAX_POINTS));
-
-  const values = subscriberHistory.get(key);
-  const minimum = Math.min(...values);
-  const maximum = Math.max(...values);
-  const range = maximum - minimum;
-  const graph = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  graph.classList.add('sub-graph');
-  graph.setAttribute('viewBox', '0 0 100 100');
-  graph.setAttribute('preserveAspectRatio', 'none');
-  graph.setAttribute('aria-label', 'Subscriber count history');
-
-  const points = values.map((point, index) => {
-    const x = values.length === 1 ? 0 : (index / (values.length - 1)) * 100;
-    const normalized = range === 0 ? 0.5 : (point - minimum) / range;
-    const y = 91 - normalized * 82;
-    return `${x},${y}`;
-  }).join(' ');
-  const line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
-  line.setAttribute('points', points);
-  line.setAttribute('vector-effect', 'non-scaling-stroke');
-  graph.appendChild(line);
-
-  return graph;
+  return history;
 }
 
 function rankEntries(entries, limit = TOP_CELL_COUNT){
@@ -194,49 +215,71 @@ function rankEntries(entries, limit = TOP_CELL_COUNT){
     .slice(0, limit);
 }
 
-function createBattleRow(duel, side){
-  const isDefender = side === 'defender';
-  const item = isDefender ? duel.defender : duel.chaser;
-  const rank = isDefender ? duel.defenderRank : duel.chaserRank;
-  const value = isDefender ? duel.defenderValue : duel.chaserValue;
+/**
+ * Paints one side of the battle bar: rank half-pill, round avatar, name and
+ * rolling sub count. Empty when there is no duel yet.
+ */
+function renderBattleSide(sideEl, item, rank, value){
+  const rankText = sideEl.querySelector('.rank-text');
+  const avatar = sideEl.querySelector('.battle-avatar');
+  const nameEl = sideEl.querySelector('.battle-name');
+  const countEl = sideEl.querySelector('.battle-count');
+  if (!rankText || !avatar || !nameEl || !countEl) return;
 
-  const row = document.createElement('div');
-  row.className = `battle-row ${isDefender ? BATTLE_ROW_WINNER_CLASS : BATTLE_ROW_CHASER_CLASS}`;
-
-  const rankEl = document.createElement('span');
-  rankEl.className = 'battle-rank';
-  rankEl.textContent = `#${rank}`;
-
-  const nameEl = document.createElement('span');
-  nameEl.className = 'battle-name';
-  nameEl.textContent = item.name || 'Unknown';
-
-  const valueEl = document.createElement('span');
-  valueEl.className = 'battle-value';
-  valueEl.textContent = fmtNumber(value);
-
-  row.append(rankEl, nameEl, valueEl);
-  return row;
-}
-
-function renderBattlePanel(duel){
-  battleContentEl.replaceChildren();
-
-  if (!duel) {
-    battleContentEl.textContent = 'Waiting for two channels…';
+  if (!item){
+    rankText.textContent = '#';
+    avatar.hidden = true;
+    avatar.removeAttribute('src');
+    nameEl.textContent = 'Waiting for channels…';
+    countEl.replaceChildren();
     return;
   }
 
-  const crosses = Number.isFinite(duel.etaSeconds);
-  const summary = document.createElement('div');
-  summary.className = crosses ? 'battle-summary' : 'battle-summary battle-summary-idle';
-  summary.textContent = `Gap ${fmtNumber(duel.gap)} · ETA ${battleBoard.formatEta(duel.etaSeconds)}`;
+  rankText.textContent = `#${rank}`;
+  nameEl.textContent = item.name || 'Unknown';
 
-  battleContentEl.append(
-    summary,
-    createBattleRow(duel, 'defender'),
-    createBattleRow(duel, 'chaser'),
-  );
+  const imageUrl = item.image || item.imageUrl || item.avatarUrl;
+  if (imageUrl){
+    avatar.src = imageUrl;
+    avatar.hidden = false;
+  } else {
+    avatar.hidden = true;
+  }
+
+  countEl.replaceChildren(createOdometer(value, null));
+}
+
+function renderEta(seconds){
+  const finite = Number.isFinite(seconds) && seconds > 0;
+  const total = finite ? Math.max(0, Math.round(seconds)) : 0;
+  const days = Math.floor(total / 86400);
+  const hours = Math.floor((total % 86400) / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  const pad = (n) => (finite ? String(n).padStart(2, '0') : '--');
+  if (etaDEl) etaDEl.textContent = finite ? String(days) : '--';
+  if (etaHEl) etaHEl.textContent = pad(hours);
+  if (etaMEl) etaMEl.textContent = pad(minutes);
+  if (etaSEl) etaSEl.textContent = pad(secs);
+}
+
+function renderBattlePanel(duel){
+  if (!duel){
+    renderBattleSide(battleUpperEl, null);
+    renderBattleSide(battleLowerEl, null);
+    if (gapCountEl) gapCountEl.replaceChildren();
+    if (gapRankUpperEl) gapRankUpperEl.textContent = '';
+    if (gapRankLowerEl) gapRankLowerEl.textContent = '';
+    renderEta(Infinity);
+    return;
+  }
+
+  renderBattleSide(battleUpperEl, duel.defender, duel.defenderRank, duel.defenderValue);
+  renderBattleSide(battleLowerEl, duel.chaser, duel.chaserRank, duel.chaserValue);
+  if (gapCountEl) gapCountEl.replaceChildren(createOdometer(duel.gap, null));
+  if (gapRankUpperEl) gapRankUpperEl.textContent = `#${duel.defenderRank}`;
+  if (gapRankLowerEl) gapRankLowerEl.textContent = `#${duel.chaserRank}`;
+  renderEta(duel.etaSeconds);
 }
 
 function highlightBattleCells(duel){
@@ -375,31 +418,39 @@ function getAcceleratingPlayerKey(items){
   return bestKey;
 }
 
+/**
+ * One top-50 card, laid out like scene_main.html's .chart-card: tall rank
+ * box (with the growth effect behind the number), square avatar, then the
+ * name row (+ X/day gain) over the rolling subscriber count.
+ */
 function createCell(rank, item, previousValue, key){
   const el = document.createElement('div');
-  el.className = 'cell';
+  el.className = 'chart-card';
   el.dataset.playerKey = key;
 
-  const rankEl = document.createElement('div');
-  rankEl.className = 'rank';
+  const rankBox = document.createElement('div');
+  rankBox.className = 'chart-rank-box';
 
+  // The fire lives inside the rank-number box, not the whole card.
   const rankNumber = document.createElement('span');
   rankNumber.className = 'rank-number';
-
-  // The fire lives inside the rank-number box, not the whole rank column.
   const fire = createMdmFire(item);
   if (fire) rankNumber.appendChild(fire);
-
   const rankText = document.createElement('span');
-  rankText.className = 'rank-text';
+  rankText.className = 'chart-rank-text';
   rankText.textContent = `#${rank}`;
   rankNumber.appendChild(rankText);
+  rankBox.appendChild(rankNumber);
+  el.appendChild(rankBox);
 
-  rankEl.appendChild(rankNumber);
+  const chan = document.createElement('div');
+  chan.className = 'chart-chan';
 
+  const avatarWrap = document.createElement('div');
+  avatarWrap.className = 'chart-avatar-wrap';
   const imageUrl = item.image || item.imageUrl || item.avatarUrl;
   const imageEl = document.createElement(imageUrl ? 'img' : 'span');
-  imageEl.className = 'player-image';
+  imageEl.className = 'chart-avatar';
   imageEl.textContent = imageUrl ? '' : '?';
   imageEl.alt = `${item.name || 'Unknown'} avatar`;
   if (imageUrl) {
@@ -407,32 +458,38 @@ function createCell(rank, item, previousValue, key){
     imageEl.src = imageUrl;
     imageEl.addEventListener('error', () => {
       const fallback = document.createElement('span');
-      fallback.className = 'player-image image-fallback';
+      fallback.className = 'chart-avatar image-fallback';
       fallback.textContent = '?';
       imageEl.replaceWith(fallback);
     }, { once: true });
   }
+  avatarWrap.appendChild(imageEl);
+  chan.appendChild(avatarWrap);
+
+  const info = document.createElement('div');
+  info.className = 'chart-info';
 
   const nameEl = document.createElement('div');
-  nameEl.className = 'name player-name';
-  nameEl.textContent = item.name || 'Unknown';
+  nameEl.className = 'chart-name';
+  const nameText = document.createElement('span');
+  nameText.className = 'chart-name-text';
+  nameText.textContent = item.name || 'Unknown';
+  nameEl.appendChild(nameText);
+  const gainPerDay = Math.round(calculateOfflineGrowthPerSecond(item.growth, item.offlineduration) * 86400);
+  const gainEl = document.createElement('span');
+  gainEl.className = 'daily-gain' + (gainPerDay < 0 ? ' is-loss' : '');
+  gainEl.textContent = gainPerDay < 0 ? `${fmtNumber(gainPerDay)}/day` : `+${fmtNumber(gainPerDay)}/day`;
+  nameEl.appendChild(gainEl);
 
   const subsEl = document.createElement('div');
   subsEl.className = 'player-metrics';
   const displayedValue = getDisplayedSubscribers(item);
+  pushHistory(key, displayedValue);
   subsEl.appendChild(createOdometer(displayedValue, previousValue));
-  const graphRow = document.createElement('div');
-  graphRow.className = 'graph-row';
-  graphRow.appendChild(createGraph(key, displayedValue));
 
-  el.appendChild(rankEl);
-  el.appendChild(imageEl);
-  const content = document.createElement('div');
-  content.className = 'cell-content';
-  content.appendChild(nameEl);
-  content.appendChild(subsEl);
-  el.appendChild(content);
-  el.appendChild(graphRow);
+  info.append(nameEl, subsEl);
+  chan.appendChild(info);
+  el.appendChild(chan);
   return el;
 }
 
@@ -444,40 +501,86 @@ function updatePlayerCard(item){
   const previousValue = previousDisplayedValues.get(key);
   const displayedValue = getDisplayedSubscribers(item);
   const metrics = card.querySelector('.player-metrics');
-  const graphRow = card.querySelector('.graph-row');
 
-  if (!metrics || !graphRow) return;
+  if (!metrics) return;
 
+  pushHistory(key, displayedValue);
   metrics.replaceChildren(createOdometer(displayedValue, previousValue));
-  graphRow.replaceChildren(createGraph(key, displayedValue));
   previousDisplayedValues.set(key, displayedValue);
 }
 
+/**
+ * The fastest-growing row (bottom stage, panel 1): the top five channels by
+ * offline growth per second, in fast-card cards like scene_main.html.
+ */
 function renderGrowthLeaders(items){
+  // Ranked the same way the chart is, so each fast-card shows its overall rank.
+  const overall = items
+    .map((item) => ({ item, value: getDisplayedSubscribers(item) }))
+    .sort((a, b) => b.value - a.value);
+  const rankByKey = new Map(overall.map(({ item }, index) => [getPlayerKey(item), index + 1]));
+
   const leaders = items
     .map((item) => ({ item, growth: calculateOfflineGrowthPerSecond(item.growth, item.offlineduration) }))
     .sort((a, b) => b.growth - a.growth)
-    .slice(0, 3);
+    .slice(0, 5);
 
-  growthListEl.innerHTML = '';
+  growthListEl.replaceChildren();
+
+  if (!leaders.length) {
+    const empty = document.createElement('div');
+    empty.className = 'fastest-empty';
+    empty.textContent = 'Measuring growth…';
+    growthListEl.appendChild(empty);
+    return;
+  }
+
   leaders.forEach(({ item, growth }, index) => {
-    const row = document.createElement('div');
-    row.className = `growth-row growth-tier-${index + 1}`;
+    const card = document.createElement('div');
+    card.className = `fast-card growth-tier-${index + 1}`;
 
-    const rank = document.createElement('span');
-    rank.className = 'growth-rank';
-    rank.textContent = `#${index + 1}`;
+    const rankBox = document.createElement('div');
+    rankBox.className = 'chart-rank-box';
+    const rankText = document.createElement('span');
+    rankText.className = 'chart-rank-text';
+    rankText.textContent = `#${rankByKey.get(getPlayerKey(item)) || index + 1}`;
+    rankBox.appendChild(rankText);
 
-    const name = document.createElement('span');
-    name.className = 'growth-name';
-    name.textContent = item.name || 'Unknown';
+    const chan = document.createElement('div');
+    chan.className = 'chart-chan';
 
-    const value = document.createElement('span');
-    value.className = 'growth-value';
-    value.textContent = `+${fmtGrowth(growth)}`;
+    const avatarWrap = document.createElement('div');
+    avatarWrap.className = 'chart-avatar-wrap';
+    const imageUrl = item.image || item.imageUrl || item.avatarUrl;
+    const avatar = document.createElement(imageUrl ? 'img' : 'span');
+    avatar.className = 'chart-avatar';
+    avatar.textContent = imageUrl ? '' : '?';
+    avatar.alt = `${item.name || 'Unknown'} avatar`;
+    if (imageUrl) { avatar.loading = 'lazy'; avatar.src = imageUrl; }
+    avatarWrap.appendChild(avatar);
+    chan.appendChild(avatarWrap);
 
-    row.append(rank, name, value);
-    growthListEl.appendChild(row);
+    const info = document.createElement('div');
+    info.className = 'chart-info';
+    const nameEl = document.createElement('div');
+    nameEl.className = 'chart-name';
+    const nameText = document.createElement('span');
+    nameText.className = 'chart-name-text';
+    nameText.textContent = item.name || 'Unknown';
+    nameEl.appendChild(nameText);
+
+    const subsEl = document.createElement('div');
+    subsEl.className = 'player-metrics';
+    subsEl.appendChild(createOdometer(getDisplayedSubscribers(item), null));
+    const gainEl = document.createElement('span');
+    gainEl.className = 'daily-gain';
+    gainEl.textContent = `+${fmtGrowth(growth)}/s`;
+    subsEl.appendChild(gainEl);
+
+    info.append(nameEl, subsEl);
+    chan.appendChild(info);
+    card.append(rankBox, chan);
+    growthListEl.appendChild(card);
   });
 }
 
@@ -533,21 +636,16 @@ function renderLeaderboard(){
     return previousRanks.has(key) && previousRanks.get(key) !== index + 1;
   });
 
-  if (someonePassed) {
-    grid.classList.remove('rank-refresh');
-    void grid.offsetWidth;
-    grid.classList.add('rank-refresh');
-  }
-
   previousRanks = currentRanks;
   hasLoadedOnce = true;
 
   grid.innerHTML = '';
   playerCards.clear();
+  renderHeaderStats(normalized);
 
   if (!top.length) {
     const empty = document.createElement('div');
-    empty.className = 'cell empty-state';
+    empty.className = 'empty-state';
     empty.textContent = 'No leaderboard entries yet.';
     grid.appendChild(empty);
     renderBattleBoard();
@@ -555,6 +653,7 @@ function renderLeaderboard(){
   }
 
   const growthLeaders = getGrowthLeaderKeys(normalized);
+  const acceleratingKey = getAcceleratingPlayerKey(top);
   const currentDisplayedValues = new Map();
   for (let i = 0; i < TOP_CELL_COUNT; i++) {
     const item = top[i] || { name: '—', subscribers: 0 };
@@ -565,13 +664,46 @@ function renderLeaderboard(){
     const card = createCell(i + 1, normalizedItem, previousDisplayedValues.get(key), key);
     const leaderIndex = growthLeaders.indexOf(key);
     if (leaderIndex !== -1) card.classList.add(`growth-leader-${leaderIndex + 1}`);
-    if (key === getAcceleratingPlayerKey(top)) card.classList.add(ACCELERATING_CLASS);
+    if (key === acceleratingKey) card.classList.add(ACCELERATING_CLASS);
+    if (someonePassed) card.classList.add('rank-refresh');
     playerCards.set(key, card);
     grid.appendChild(card);
   }
 
   previousDisplayedValues = currentDisplayedValues;
+  fitGrid();
   renderBattleBoard();
+}
+
+/** Header totals + scrolling ticker (scene_main.html's header). */
+function renderHeaderStats(items){
+  if (statChannelsEl) statChannelsEl.textContent = fmtNumber(items.length);
+  if (statTotalEl){
+    const total = items.reduce((sum, item) => sum + getDisplayedSubscribers(item), 0);
+    statTotalEl.textContent = fmtNumber(total);
+  }
+  if (tickerTrackEl){
+    const parts = items.slice(0, 20).map((item) => {
+      const gain = Math.round(calculateOfflineGrowthPerSecond(item.growth, item.offlineduration) * 86400);
+      return `<span class="ticker-item">${escapeHtml(item.name || 'Unknown')} <em>+${fmtNumber(Math.max(0, gain))}/day</em></span>`;
+    });
+    const copy = `<span class="ticker-copy">${parts.join('')}</span>`;
+    tickerTrackEl.innerHTML = copy + copy;
+  }
+}
+
+function escapeHtml(value){
+  return String(value).replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[ch]);
+}
+
+/** The bottom stage alternates between the fastest row and the battle bar. */
+function rotatePanels(){
+  activePanel = activePanel === 'fastest' ? 'battle' : 'fastest';
+  const showFastest = activePanel === 'fastest';
+  panelFastestEl?.classList.toggle('is-active', showFastest);
+  panelBattleEl?.classList.toggle('is-active', !showFastest);
 }
 
 async function load(){
@@ -589,6 +721,11 @@ async function load(){
   }
 }
 
+fitFrame();
+fitGrid();
+window.addEventListener('resize', () => { fitFrame(); fitGrid(); });
+
 load();
 setInterval(load, 15000);
 setInterval(renderBattleBoard, BATTLE_REFRESH_MS);
+setInterval(rotatePanels, PANEL_ROTATE_MS);
