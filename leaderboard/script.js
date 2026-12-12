@@ -70,6 +70,9 @@ const BATTLE_FOCUS_CLASS = 'battle-focus';
 const ACCELERATING_CLASS = 'accelerating';
 const PANEL_ROTATE_MS = 12000;
 let activePanel = 'fastest';
+// Previous header totals, so the header odometers roll from the last value.
+let previousHeaderTotal = null;
+let previousHeaderChannels = null;
 
 /**
  * Minimum trend sample count and the minimum required acceleration rate before
@@ -171,7 +174,7 @@ function normalizeEntry(item){
 }
 
 function createOdometer(value, previousValue){
-  const odometer = document.createElement('div');
+  const odometer = document.createElement('span');
   odometer.className = 'odometer';
   odometer.setAttribute('aria-label', fmtNumber(value));
 
@@ -541,10 +544,17 @@ function renderGrowthLeaders(items){
 
     const rankBox = document.createElement('div');
     rankBox.className = 'chart-rank-box';
+    // Same fire method as the top-50 rank slot: the offline-growth tier decides
+    // which flame the card earns, drawn behind the rank number.
+    const rankNumber = document.createElement('span');
+    rankNumber.className = 'rank-number';
+    const fire = createMdmFire(item);
+    if (fire) rankNumber.appendChild(fire);
     const rankText = document.createElement('span');
     rankText.className = 'chart-rank-text';
     rankText.textContent = `#${rankByKey.get(getPlayerKey(item)) || index + 1}`;
-    rankBox.appendChild(rankText);
+    rankNumber.appendChild(rankText);
+    rankBox.appendChild(rankNumber);
 
     const chan = document.createElement('div');
     chan.className = 'chart-chan';
@@ -677,10 +687,15 @@ function renderLeaderboard(){
 
 /** Header totals + scrolling ticker (scene_main.html's header). */
 function renderHeaderStats(items){
-  if (statChannelsEl) statChannelsEl.textContent = fmtNumber(items.length);
+  const channelCount = items.length;
+  const total = items.reduce((sum, item) => sum + getDisplayedSubscribers(item), 0);
+  if (statChannelsEl){
+    statChannelsEl.replaceChildren(createOdometer(channelCount, previousHeaderChannels));
+    previousHeaderChannels = channelCount;
+  }
   if (statTotalEl){
-    const total = items.reduce((sum, item) => sum + getDisplayedSubscribers(item), 0);
-    statTotalEl.textContent = fmtNumber(total);
+    statTotalEl.replaceChildren(createOdometer(total, previousHeaderTotal));
+    previousHeaderTotal = total;
   }
   if (tickerTrackEl){
     const parts = items.slice(0, 20).map((item) => {

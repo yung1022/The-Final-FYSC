@@ -48,6 +48,8 @@ html,body{margin:0;padding:0;background:var(--frame-bg);overflow:hidden;font-fam
 .stats-line{align-self:end;font-size:26px;font-weight:400;line-height:1.15;white-space:nowrap}
 .stats-line .sep{color:var(--sep);margin:0 10px}
 #stat-channels,#stat-total{font-family:'Inter',sans-serif;font-weight:600;font-variant-numeric:tabular-nums;color:var(--stats)}
+/* The header totals roll like the board counters do. */
+#stat-channels .odometer,#stat-total .odometer{display:inline-block;vertical-align:baseline;font-family:'Inter',sans-serif;font-weight:600;color:inherit}
 .ticker-row{align-self:start;display:flex;align-items:center;width:0;min-width:100%}
 .ticker{flex:1 1 0;min-width:0;overflow:hidden;white-space:nowrap;font-size:24px;line-height:1.15;font-weight:400;-webkit-mask-image:linear-gradient(to right,transparent,#000 3%,#000 97%,transparent);mask-image:linear-gradient(to right,transparent,#000 3%,#000 97%,transparent)}
 .ticker-track{display:inline-flex;will-change:transform;animation:ticker-scroll 40s linear infinite}
@@ -56,17 +58,12 @@ html,body{margin:0;padding:0;background:var(--frame-bg);overflow:hidden;font-fam
 .ticker-item em{font-style:normal;font-weight:600;color:var(--card-up)}
 @keyframes ticker-scroll{from{transform:translateX(0)}to{transform:translateX(-50%)}}
 
-/* The rank column is 5:9: its height follows the slot, and its divider stays
-  at the right edge of the tall rank box. */
+/* The rank number sits in a compact badge; the growth fire is sized to that
+   badge (centred on the number) rather than filling the whole tall rank box. */
 .rank-number{position:relative;display:inline-flex;align-items:center;justify-content:center;width:100%;height:100%;font-variant-numeric:tabular-nums;border-radius:4px;overflow:hidden}
-/* Fire frames are tall, so cap their height to keep the full artwork visible
-  without letting it dominate a row. */
-.mdm-fire-media{display:block;width:100%;height:100%;object-fit:contain}
-.orange-fire .mdm-fire-media,.red-fire .mdm-fire-media,.yellow-fire .mdm-fire-media,
-.red-fire2 .mdm-fire-media,.green-fire .mdm-fire-media,.blue-fire .mdm-fire-media,
-.purple-fire .mdm-fire-media{max-height:60px;object-position:center}
+.mdm-fire-media{display:block;width:100%;height:100%;object-fit:contain;object-position:center}
 .rank-number .chart-rank-text{position:relative;z-index:2}
-.mdm-fire{position:absolute;inset:0;display:grid;place-items:center;font-size:16px;line-height:1;z-index:1;overflow:hidden;pointer-events:none}
+.mdm-fire{position:absolute;top:50%;left:50%;width:30px;height:50px;transform:translate(-50%,-50%);display:grid;place-items:center;font-size:16px;line-height:1;z-index:1;overflow:hidden;pointer-events:none}
 .mdm-fire.fire-blue{filter:hue-rotate(180deg) saturate(1.15) drop-shadow(0 0 3px #168cff)}
 .mdm-fire.fire-yellow{filter:hue-rotate(25deg) saturate(1.4) drop-shadow(0 0 3px #ffd21f)}
 .mdm-fire.fire-orange{filter:hue-rotate(5deg) saturate(1.7) drop-shadow(0 0 3px #ff8a00)}
@@ -80,7 +77,7 @@ html,body{margin:0;padding:0;background:var(--frame-bg);overflow:hidden;font-fam
 .grid-wrap{flex:1 1 auto;min-height:0;position:relative}
 .grid{position:relative;display:grid;grid-auto-flow:column;grid-template-columns:repeat(5,383px);grid-template-rows:repeat(10,83px);gap:5px;width:1935px;transform-origin:top left;transition:opacity .4s ease,filter .4s ease}
 .chart-card{position:relative;z-index:0;display:flex;align-items:center;box-sizing:border-box;width:383px;height:83px;overflow:hidden;contain:content;background:var(--card-bg);border:2px solid #ffffff;border-radius:4px;box-shadow:0 3px 10px rgba(0,0,0,.55)}
-.chart-rank-box{position:relative;flex-shrink:0;width:44px;height:73px;margin:0 5px 0 4px;overflow:hidden;border-radius:6px;display:flex;align-items:center;justify-content:center}
+.chart-rank-box{position:relative;flex-shrink:0;width:44px;height:73px;margin:0 5px 0 4px;overflow:hidden;border-radius:6px;display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg,#1f1f26,#131317);border:1px solid #30303a}
 .chart-rank-text{margin:0;font-family:'DM Sans',sans-serif;font-size:24px;font-weight:bold;color:#ffffff}
 .chart-chan{flex:1;min-width:0;display:flex;align-items:center}
 .chart-avatar-wrap{position:relative;flex-shrink:0;width:76px;height:76px;display:flex;align-items:center;justify-content:center}
@@ -88,8 +85,8 @@ html,body{margin:0;padding:0;background:var(--frame-bg);overflow:hidden;font-fam
 .chart-info{flex:1;min-width:0;margin-left:4px;display:flex;flex-direction:column;justify-content:center}
 .chart-name{display:flex;align-items:baseline;margin:0 0 5px 0;font-family:Arimo,Roboto,sans-serif;font-size:18px;font-weight:lighter;line-height:1.2;color:var(--card-name)}
 .chart-name-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.daily-gain{flex-shrink:0;margin-left:auto;padding:0 8px 0 6px;font-family:Inter,sans-serif;font-size:15px;font-weight:600;color:var(--card-up)}
-.daily-gain.is-loss{color:#ff6b6b}
+.daily-gain{flex-shrink:0;margin-left:auto;padding:1px 9px 1px 8px;font-family:Inter,sans-serif;font-size:15px;font-weight:600;color:var(--card-up);background:rgba(79,240,154,.14);border-radius:999px}
+.daily-gain.is-loss{color:#ff6b6b;background:rgba(255,107,107,.14)}
 .chart-card .odometer{font-size:27.5px;color:var(--card-count)}
 
 /* Per-card update flash (the card's count went up or down). */
@@ -124,6 +121,7 @@ html,body{margin:0;padding:0;background:var(--frame-bg);overflow:hidden;font-fam
 .fast-card{position:relative;display:flex;align-items:center;box-sizing:border-box;overflow:hidden;contain:content;background:var(--fast-bg);border:2px solid #2ecc71;border-radius:10px;box-shadow:0 3px 10px rgba(0,0,0,.55)}
 .fast-card .chart-rank-box{width:52px;height:70px;margin:0 5px 0 4px}
 .fast-card .chart-rank-text{font-size:22px;color:#fff}
+.fast-card .mdm-fire{width:34px;height:56px}
 .fast-card .chart-avatar-wrap{width:70px;height:70px;margin:0 6px}
 .fast-card .chart-avatar{width:70px;height:70px;padding:0}
 .fast-card .chart-info{align-self:stretch;justify-content:space-between;padding:7px 14px 7px 0;margin-left:0}
