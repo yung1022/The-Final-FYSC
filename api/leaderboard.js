@@ -7,7 +7,7 @@ const TOP_LIMIT = 50;
 
 function databaseUrl(path) {
   if (!FIREBASE_URL) {
-    throw new Error('FIREBASE_DB_URL is not configured in Vercel');
+    throw new Error('FIREBASE_DB_URL is not configured. Add it to the site environment variables');
   }
 
   return `${FIREBASE_URL}/${path}.json`;

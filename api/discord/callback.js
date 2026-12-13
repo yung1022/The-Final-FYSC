@@ -2,6 +2,7 @@ const {
   clearCookie,
   clearRedirectCookie,
   getRedirectFromRequest,
+  getDiscordRedirectUri,
   getStateFromRequest,
   setSessionCookie,
 } = require('../lib/discord-auth');
@@ -30,7 +31,7 @@ module.exports = async function handler(req, res) {
 
   const clientId = process.env.DISCORD_CLIENT_ID;
   const clientSecret = process.env.DISCORD_CLIENT_SECRET;
-  const redirectUri = process.env.DISCORD_REDIRECT_URI;
+  const redirectUri = getDiscordRedirectUri(req);
 
   if (!clientId || !clientSecret || !redirectUri) {
     res.writeHead(500);
