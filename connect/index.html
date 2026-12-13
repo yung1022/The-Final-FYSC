@@ -85,30 +85,6 @@
         word-break: break-all;
       }
       .small { font-size: 12px; color: var(--muted); margin-top: 8px; }
-      .mini-stats {
-        margin-top: 20px;
-        display: grid;
-        grid-template-columns: repeat(2, minmax(160px, 1fr));
-        gap: 12px;
-      }
-      .mini-stat {
-        padding: 14px 16px;
-        border-radius: 12px;
-        border: 1px solid var(--panel-border);
-        background: rgba(255,255,255,.02);
-      }
-      .mini-stat-label {
-        display: block;
-        color: var(--muted);
-        font-size: 11px;
-        text-transform: uppercase;
-        letter-spacing: .08em;
-        margin-bottom: 8px;
-      }
-      .mini-stat-value {
-        font-size: clamp(20px, 3vw, 30px);
-        font-weight: 800;
-      }
     </style>
   </head>
   <body>
@@ -120,67 +96,29 @@
 
       <div class="button-row">
         <button id="discord-button" class="button" type="button">Connect Discord</button>
-        <a id="stats-link" class="link-button" href="/connect/stats.html" hidden>Open stats</a>
+        <a class="link-button" href="/stats">Open stats</a>
       </div>
 
       <div id="result" class="result" aria-live="polite"></div>
 
-      <div id="mini-stats" class="mini-stats" hidden></div>
     </main>
 
     <script>
       const discordButton = document.getElementById('discord-button');
       const result = document.getElementById('result');
       const status = document.getElementById('status');
-      const statsLink = document.getElementById('stats-link');
-      const miniStats = document.getElementById('mini-stats');
 
       let session = null;
-
-      function offlineGrowthFor(entry) {
-        const growth = Number(entry?.growth ?? 0);
-        const offlineDuration = Number(entry?.offlineduration ?? 0);
-        const now = Math.floor(Date.now() / 1000);
-        if (!Number.isFinite(growth) || growth === 0 || !Number.isFinite(offlineDuration) || offlineDuration <= 0) {
-          return 0;
-        }
-        return growth * (1 - (0.9999 ** (0.2 * Math.max(0, now - offlineDuration))));
-      }
-
-      function renderMiniStats(stats) {
-        if (!stats || typeof stats !== 'object') {
-          miniStats.hidden = true;
-          miniStats.innerHTML = '';
-          return;
-        }
-
-        const displayedSubs = Math.round(Number(stats?.subscribers ?? 0)) + Math.round(offlineGrowthFor(stats));
-        const displayedGrowth = Math.round(offlineGrowthFor(stats));
-
-        miniStats.hidden = false;
-        miniStats.innerHTML = `
-          <div class="mini-stat">
-            <span class="mini-stat-label">Subscribers</span>
-            <span class="mini-stat-value">${displayedSubs.toLocaleString()}</span>
-          </div>
-          <div class="mini-stat">
-            <span class="mini-stat-label">Growth</span>
-            <span class="mini-stat-value">${displayedGrowth.toLocaleString()}</span>
-          </div>
-        `;
-      }
 
       function updateUI() {
         if (session && session.discordUserId) {
           status.textContent = `Discord connected: ${session.discordUsername || 'Unknown'} (${session.discordUserId})`;
           discordButton.textContent = 'Generate connect code';
-          statsLink.hidden = false;
           return;
         }
 
         status.textContent = 'Not connected to Discord yet.';
         discordButton.textContent = 'Connect Discord';
-        statsLink.hidden = true;
       }
 
       async function loadSession() {
@@ -188,18 +126,15 @@
           const response = await fetch('/api/discord/me', { credentials: 'same-origin' });
           if (!response.ok) {
             session = null;
-            renderMiniStats(null);
             updateUI();
             return;
           }
 
           const data = await response.json();
           session = data && data.session ? data.session : null;
-          renderMiniStats(data && data.stats ? data.stats : null);
           updateUI();
         } catch (error) {
           session = null;
-          renderMiniStats(null);
           updateUI();
         }
       }

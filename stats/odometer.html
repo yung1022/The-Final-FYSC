@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>User Subscriber Odometer</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/odometer.js/0.4.8/themes/odometer-theme-default.min.css" />
+    <style>
+      :root { --ink:#f4f9fc; --muted:#9ab1c6; --bg:#08131d; --line:#1d3447; --cyan:#65dbff; --green:#79e7ad; --red:#ff8989; }
+      * { box-sizing:border-box; }
+      body { margin:0; min-height:100vh; display:grid; place-items:center; background:linear-gradient(135deg,#07111a,#101f2c 58%,#07111a); color:var(--ink); font-family:"Courier New",monospace; }
+      main { width:min(920px,calc(100% - 32px)); }
+      nav { display:flex; justify-content:flex-end; gap:8px; margin-bottom:16px; }
+      nav a { color:var(--ink); text-decoration:none; border:1px solid var(--line); background:#0d1b26; padding:9px 12px; border-radius:6px; font-family:"Trebuchet MS",sans-serif; font-weight:800; }
+      .panel { border:1px solid var(--line); background:rgba(13,29,42,.92); padding:clamp(24px,6vw,56px); box-shadow:0 30px 80px rgba(0,0,0,.45); }
+      .user-line { display:flex; align-items:center; gap:14px; }
+      .avatar { width:52px; height:52px; border-radius:50%; object-fit:cover; border:2px solid var(--cyan); background:#142738; }
+      .name { font-family:"Trebuchet MS",sans-serif; font-size:clamp(20px,4vw,38px); font-weight:900; }
+      .label { display:block; color:var(--muted); margin-top:48px; text-transform:uppercase; letter-spacing:.16em; font-size:12px; }
+      .count { min-height:112px; margin-top:8px; font-size:clamp(48px,12vw,118px); line-height:1; color:#fff; }
+      .odometer { font-family:"Courier New",monospace; }
+      .stats { display:grid; grid-template-columns:repeat(3,1fr); border-top:1px solid var(--line); margin-top:28px; }
+      .stat { padding:18px 12px 0 0; border-right:1px solid var(--line); }
+      .stat:not(:first-child) { padding-left:18px; }
+      .stat:last-child { border-right:0; }
+      .stat span { display:block; color:var(--muted); font-family:"Trebuchet MS",sans-serif; font-size:11px; text-transform:uppercase; }
+      .stat strong { display:block; margin-top:8px; font-size:clamp(18px,3vw,32px); color:var(--green); }
+      #status { color:var(--muted); margin:18px 0 0; min-height:20px; }
+      #status.error { color:var(--red); }
+      @media (max-width:600px) { .stats { grid-template-columns:1fr; } .stat { border-right:0; border-bottom:1px solid var(--line); padding:14px 0; } .stat:not(:first-child) { padding-left:0; } .stat:last-child { border-bottom:0; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <nav><a href="/stats">Stats</a><a href="/stats/users.html">Select user</a><a href="/stats/global.html">Global</a></nav>
+      <section class="panel">
+        <div class="user-line"><img id="avatar" class="avatar" alt="" /><div id="name" class="name">Loading user...</div></div>
+        <span class="label">Subscribers</span>
+        <div id="count" class="count odometer">0</div>
+        <div class="stats">
+          <div class="stat"><span>Rank</span><strong id="rank">-</strong></div>
+          <div class="stat"><span>Growth</span><strong id="growth">0</strong></div>
+          <div class="stat"><span>Gap to leader</span><strong id="gap">0</strong></div>
+        </div>
+        <p id="status">Loading live subscriber data...</p>
+      </section>
+    </main>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/odometer.js/0.4.8/odometer.min.js"></script>
+    <script>
+      const params = new URLSearchParams(location.search);
+      let odometer = null;
+      let lastValue = null;
+
+      function finite(value) { const n = Number(value); return Number.isFinite(n) ? n : 0; }
+      function accruedGrowth(growth, timestamp) {
+        const now = Math.floor(Date.now() / 1000);
+        const timestampValue = finite(timestamp);
+        if (timestampValue <= 0) return 0;
+        return finite(growth) * (1 - (0.9999 ** (0.2 * Math.max(0, now - timestampValue))));
+      }
+
+      function remainingGrowth(entry) {
+        const growth = finite(entry.growth);
+        return Math.max(0, Math.round(growth - accruedGrowth(growth, entry.offlineduration)));
+      }
+
+      function displayed(entry) {
+        const subs = finite(entry.subscribers ?? entry.subscriberCount ?? entry.subs);
+        const tempsub = finite(entry.tempsub);
+        return subs + tempsub
+          + accruedGrowth(entry.growth, entry.offlineduration)
+          + accruedGrowth(entry.ytgrowth, entry.ytofflineduration);
+      }
+
+      function updateCount(value) {
+        const target = Math.max(0, Math.round(value));
+        const el = document.getElementById('count');
+        if (window.Odometer) {
+          if (!odometer) odometer = new Odometer({ el, value: lastValue ?? target, format: '(,ddd)', theme: 'default', duration: 1800 });
+          odometer.update(target);
+        } else {
+          el.textContent = target.toLocaleString();
+        }
+        lastValue = target;
+      }
+
+      async function identifyUser() {
+        const queryUserId = params.get('userId');
+        if (queryUserId) return queryUserId;
+        try {
+          const session = await fetch('/api/discord/me', { credentials:'same-origin', cache:'no-store' });
+          if (session.ok) {
+            const data = await session.json();
+            return data?.session?.discordUserId || null;
+          }
+        } catch (_) {}
+        return null;
+      }
+
+      async function load() {
+        const status = document.getElementById('status');
+        try {
+          const userId = await identifyUser();
+          if (!userId) {
+            status.className = 'error';
+            status.textContent = 'Connect Discord or open this page with ?userId=USER_ID.';
+            document.getElementById('name').textContent = 'No user selected';
+            return;
+          }
+
+          const [entryResponse, leaderboardResponse] = await Promise.all([
+            fetch(`/api/leaderboard/${encodeURIComponent(userId)}`, { cache:'no-store', credentials:'same-origin' }),
+            fetch('/api/leaderboard', { cache:'no-store', credentials:'same-origin' })
+          ]);
+          if (!entryResponse.ok) throw new Error(`User API returned HTTP ${entryResponse.status}`);
+          if (!leaderboardResponse.ok) throw new Error(`Leaderboard API returned HTTP ${leaderboardResponse.status}`);
+
+          const entryPayload = await entryResponse.json();
+          const entriesPayload = await leaderboardResponse.json();
+          const entry = entryPayload && entryPayload.entry ? entryPayload.entry : entryPayload;
+          if (!entry || typeof entry !== 'object') throw new Error('User not found in the leaderboard');
+
+          const entries = Array.isArray(entriesPayload) ? entriesPayload : [];
+          const ranked = [...entries].sort((a,b) => displayed(b) - displayed(a));
+          const rank = ranked.findIndex(item => String(item.userId || item.id || '') === String(entry.userId || entry.id || userId)) + 1;
+          const value = displayed(entry);
+          const leader = ranked.length ? displayed(ranked[0]) : value;
+
+          document.getElementById('name').textContent = entry.name || entry.displayName || entry.username || 'Unknown user';
+          const avatar = document.getElementById('avatar');
+          avatar.src = entry.image || entry.avatarUrl || 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
+          avatar.alt = `${entry.name || 'User'} avatar`;
+          updateCount(value);
+          document.getElementById('rank').textContent = rank > 0 ? `#${rank}` : '-';
+          document.getElementById('growth').textContent = remainingGrowth(entry).toLocaleString();
+          document.getElementById('gap').textContent = Math.max(0, Math.round(leader - value)).toLocaleString();
+          status.className = '';
+          status.textContent = `Live at ${new Date().toLocaleTimeString()} | User ID ${userId}`;
+        } catch (error) {
+          status.className = 'error';
+          status.textContent = error.message;
+        }
+      }
+
+      load();
+      setInterval(load, 5000);
+    </script>
+  </body>
+</html>

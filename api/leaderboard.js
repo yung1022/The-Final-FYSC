@@ -196,7 +196,18 @@ module.exports = async function handler(req, res) {
   if (req.method === 'GET') {
     try {
       const data = sortEntries(await readEntries());
-      const payload = isTop50 ? data.slice(0, TOP_LIMIT) : data;
+      let payload = isTop50 ? data.slice(0, TOP_LIMIT) : data;
+
+      if (pathUserId) {
+        const entry = await readEntry(pathUserId);
+        if (!entry) {
+          res.writeHead(404);
+          res.end(JSON.stringify({ error: 'Leaderboard user not found' }));
+          return;
+        }
+        payload = entry;
+      }
+
       res.writeHead(200);
       res.end(JSON.stringify(payload));
     } catch (error) {
