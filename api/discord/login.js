@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { setStateCookie, setRedirectCookie } = require('../lib/discord-auth');
+const { setStateCookie, setRedirectCookie, getDiscordRedirectUri } = require('../lib/discord-auth');
 
 module.exports = async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -19,7 +19,7 @@ module.exports = async function handler(req, res) {
   }
 
   const clientId = process.env.DISCORD_CLIENT_ID;
-  const redirectUri = process.env.DISCORD_REDIRECT_URI;
+  const redirectUri = getDiscordRedirectUri(req);
   const authRedirect = String(req.query?.authredirect || 'connect');
 
   if (!clientId || !redirectUri) {

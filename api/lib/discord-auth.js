@@ -1,6 +1,15 @@
 const crypto = require('crypto');
 
-const isHttpsLike = () => Boolean(process.env.VERCEL || process.env.NODE_ENV === 'production');
+// Deployed on Vercel or Netlify (but not the local `netlify dev` server) means HTTPS,
+// so cookies get the Secure flag.
+const isHttpsLike = () => Boolean(
+  !process.env.NETLIFY_DEV && (
+    process.env.VERCEL ||
+    process.env.NETLIFY ||
+    process.env.SITE_ID ||
+    process.env.NODE_ENV === 'production'
+  )
+);
 
 function base64UrlEncode(value) {
   return Buffer.from(value).toString('base64url');
@@ -125,6 +134,22 @@ function clearRedirectCookie() {
   return clearCookie('discord_oauth_redirect');
 }
 
+/**
+ * The Discord OAuth redirect URI. Uses DISCORD_REDIRECT_URI when it is set;
+ * otherwise falls back to this deployment's own /api/discord/callback URL.
+ * Whatever value is used must also be registered in the Discord developer portal.
+ */
+function getDiscordRedirectUri(req) {
+  if (process.env.DISCORD_REDIRECT_URI) return process.env.DISCORD_REDIRECT_URI;
+
+  const headers = req?.headers || {};
+  const host = headers['x-forwarded-host'] || headers.host;
+  if (!host) return null;
+  const forwardedProto = String(headers['x-forwarded-proto'] || '').split(',')[0].trim();
+  const proto = forwardedProto || (isHttpsLike() ? 'https' : 'http');
+  return `${proto}://${host}/api/discord/callback`;
+}
+
 function makeConnectId() {
   return crypto.randomBytes(6).toString('hex').toUpperCase();
 }
@@ -157,6 +182,7 @@ module.exports = {
   getStateFromRequest,
   getRedirectFromRequest,
   clearRedirectCookie,
+  getDiscordRedirectUri,
   makeConnectId,
   formatConnectId,
   normalizeConnectId,

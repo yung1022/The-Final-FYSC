@@ -11,7 +11,7 @@ function sanitizeNumber(value, fallback = 0) {
 async function readLeaderboard() {
   const FIREBASE_URL = process.env.FIREBASE_DB_URL?.replace(/\/$/, '');
   if (!FIREBASE_URL) {
-    throw new Error('FIREBASE_DB_URL is not configured in Vercel');
+    throw new Error('FIREBASE_DB_URL is not configured. Add it to the site environment variables');
   }
 
   const response = await fetch(`${FIREBASE_URL}/leaderboard.json`);
@@ -52,7 +52,7 @@ async function findUserByChannelId(channelId) {
 async function saveUser(userId, entry) {
   const FIREBASE_URL = process.env.FIREBASE_DB_URL?.replace(/\/$/, '');
   if (!FIREBASE_URL) {
-    throw new Error('FIREBASE_DB_URL is not configured in Vercel');
+    throw new Error('FIREBASE_DB_URL is not configured. Add it to the site environment variables');
   }
 
   const response = await fetch(`${FIREBASE_URL}/leaderboard/${encodeURIComponent(userId)}.json`, {

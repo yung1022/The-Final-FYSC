@@ -63,7 +63,7 @@ function applyOfflineGrowth(entry) {
 async function getLeaderboardEntries() {
   const FIREBASE_URL = process.env.FIREBASE_DB_URL?.replace(/\/$/, '');
   if (!FIREBASE_URL) {
-    throw new Error('FIREBASE_DB_URL is not configured in Vercel');
+    throw new Error('FIREBASE_DB_URL is not configured. Add it to the site environment variables');
   }
 
   const response = await fetch(`${FIREBASE_URL}/leaderboard.json`);
@@ -97,7 +97,7 @@ async function findUserByChannelId(channelId) {
 async function saveEntry(entry) {
   const FIREBASE_URL = process.env.FIREBASE_DB_URL?.replace(/\/$/, '');
   if (!FIREBASE_URL) {
-    throw new Error('FIREBASE_DB_URL is not configured in Vercel');
+    throw new Error('FIREBASE_DB_URL is not configured. Add it to the site environment variables');
   }
 
   const userId = String(entry?.userId ?? '').trim();

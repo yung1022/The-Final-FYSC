@@ -1,0 +1,9 @@
+# Netlify configuration. The site is plain static HTML served from the repository
+# root; the /api/* endpoints run as a Netlify Function (netlify/functions/api.mts)
+# that reuses the existing handlers in /api.
+[build]
+  publish = "."
+
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"
