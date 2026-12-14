@@ -4,27 +4,30 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>User Subscriber Odometer</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/odometer.js/0.4.8/themes/odometer-theme-default.min.css" />
     <style>
       :root { --ink:#f4f9fc; --muted:#9ab1c6; --bg:#08131d; --line:#1d3447; --cyan:#65dbff; --green:#79e7ad; --red:#ff8989; }
       * { box-sizing:border-box; }
-      body { margin:0; min-height:100vh; display:grid; place-items:center; background:linear-gradient(135deg,#07111a,#101f2c 58%,#07111a); color:var(--ink); font-family:"Courier New",monospace; }
+      body { margin:0; min-height:100vh; display:grid; place-items:center; background:linear-gradient(135deg,#07111a,#101f2c 58%,#07111a); color:var(--ink); font-family:"Manrope",sans-serif; }
       main { width:min(920px,calc(100% - 32px)); }
       nav { display:flex; justify-content:flex-end; gap:8px; margin-bottom:16px; }
-      nav a { color:var(--ink); text-decoration:none; border:1px solid var(--line); background:#0d1b26; padding:9px 12px; border-radius:6px; font-family:"Trebuchet MS",sans-serif; font-weight:800; }
+      nav a { color:var(--ink); text-decoration:none; border:1px solid var(--line); background:#0d1b26; padding:9px 12px; border-radius:6px; font-weight:700; }
       .panel { border:1px solid var(--line); background:rgba(13,29,42,.92); padding:clamp(24px,6vw,56px); box-shadow:0 30px 80px rgba(0,0,0,.45); }
       .user-line { display:flex; align-items:center; gap:14px; }
       .avatar { width:52px; height:52px; border-radius:50%; object-fit:cover; border:2px solid var(--cyan); background:#142738; }
-      .name { font-family:"Trebuchet MS",sans-serif; font-size:clamp(20px,4vw,38px); font-weight:900; }
+      .name { font-size:clamp(20px,4vw,38px); font-weight:800; }
       .label { display:block; color:var(--muted); margin-top:48px; text-transform:uppercase; letter-spacing:.16em; font-size:12px; }
       .count { min-height:112px; margin-top:8px; font-size:clamp(48px,12vw,118px); line-height:1; color:#fff; }
-      .odometer { font-family:"Courier New",monospace; }
+      .odometer { font-family:"Manrope",sans-serif; font-variant-numeric:tabular-nums; font-weight:800; }
       .stats { display:grid; grid-template-columns:repeat(3,1fr); border-top:1px solid var(--line); margin-top:28px; }
       .stat { padding:18px 12px 0 0; border-right:1px solid var(--line); }
       .stat:not(:first-child) { padding-left:18px; }
       .stat:last-child { border-right:0; }
-      .stat span { display:block; color:var(--muted); font-family:"Trebuchet MS",sans-serif; font-size:11px; text-transform:uppercase; }
-      .stat strong { display:block; margin-top:8px; font-size:clamp(18px,3vw,32px); color:var(--green); }
+      .stat span { display:block; color:var(--muted); font-size:11px; text-transform:uppercase; }
+      .stat strong { display:block; margin-top:8px; font-size:clamp(18px,3vw,32px); color:var(--green); font-variant-numeric:tabular-nums; }
       #status { color:var(--muted); margin:18px 0 0; min-height:20px; }
       #status.error { color:var(--red); }
       @media (max-width:600px) { .stats { grid-template-columns:1fr; } .stat { border-right:0; border-bottom:1px solid var(--line); padding:14px 0; } .stat:not(:first-child) { padding-left:0; } .stat:last-child { border-bottom:0; } }
