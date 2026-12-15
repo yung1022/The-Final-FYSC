@@ -1,4 +1,14 @@
-const { sortByDisplayedSubscribers } = require('../lib/offline-growth');
+const crypto = require('crypto');
+const { displayedSubscribers, sortByDisplayedSubscribers } = require('../lib/offline-growth');
+const { getSessionFromRequest, requireDiscordSession } = require('./lib/discord-auth');
+const {
+  DEFAULT_NATION_ID,
+  createHttpError,
+  ensureDefaultMembership,
+  getNationMemberCount,
+  mutateState,
+  readState,
+} = require('../lib/nationality-store');
 
 const FIREBASE_URL = process.env.FIREBASE_DB_URL?.replace(/\/$/, '');
 const FIREBASE_PATH = 'leaderboard';
@@ -161,6 +171,189 @@ function readBody(req) {
   });
 }
 
+function sendJson(res, status, payload) {
+  res.writeHead(status);
+  res.end(JSON.stringify(payload));
+}
+
+function getNationForOwner(state, ownerId) {
+  return Object.values(state.nations).find((nation) => nation?.ownerId === ownerId) || null;
+}
+
+async function handleNationality(req, res) {
+  if (req.method === 'GET') {
+    const session = getSessionFromRequest(req);
+    const userId = session?.discordUserId ? String(session.discordUserId) : null;
+    if (userId) await ensureDefaultMembership(userId);
+    const state = await readState();
+    const nations = Object.values(state.nations).map((nation) => ({
+      id: nation.id,
+      name: nation.name,
+      ownerName: nation.ownerName || null,
+      memberCount: getNationMemberCount(state, nation.id),
+      isDefault: nation.id === DEFAULT_NATION_ID,
+    }));
+
+    let account = null;
+    if (userId) {
+      const membership = state.memberships[userId] || DEFAULT_NATION_ID;
+      const ownedNation = getNationForOwner(state, userId);
+      const entry = await readEntry(userId);
+      const subscriberCount = entry ? displayedSubscribers(entry) : 0;
+      const pendingRequest = state.requests[userId] || null;
+      const ownerRequests = ownedNation
+        ? Object.values(state.requests).filter((request) => request?.nationId === ownedNation.id)
+        : [];
+
+      account = {
+        userId,
+        username: session.discordUsername || null,
+        membership,
+        ownedNationId: ownedNation?.id || null,
+        subscriberCount,
+        canCreate: subscriberCount > 1_000_000 && membership === DEFAULT_NATION_ID && !ownedNation,
+        pendingRequest,
+        ownerRequests,
+      };
+    }
+
+    sendJson(res, 200, { nations, account });
+    return;
+  }
+
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { error: 'Method not allowed' });
+    return;
+  }
+
+  let session;
+  let body;
+  try {
+    session = requireDiscordSession(req);
+    body = req.body && typeof req.body === 'object' ? req.body : await readBody(req);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw createHttpError(400, 'Invalid JSON body');
+    }
+  } catch (error) {
+    sendJson(res, error.statusCode || 400, { error: error.message || 'Invalid request' });
+    return;
+  }
+
+  const userId = String(session.discordUserId);
+  const username = String(session.discordUsername || 'Discord user');
+
+  try {
+    await ensureDefaultMembership(userId);
+
+    if (body.action === 'create') {
+      const name = String(body.name || '').trim().replace(/\s+/g, ' ');
+      if (name.length < 2 || name.length > 32 || /[\u0000-\u001f]/.test(name)) {
+        throw createHttpError(400, 'Nationality name must be 2 to 32 characters');
+      }
+
+      const entry = await readEntry(userId);
+      const subscriberCount = entry ? displayedSubscribers(entry) : 0;
+      if (subscriberCount <= 1_000_000) {
+        throw createHttpError(403, 'You need more than 1,000,000 displayed subscribers to create a nationality');
+      }
+
+      const { result } = await mutateState((state) => {
+        const membership = state.memberships[userId] || DEFAULT_NATION_ID;
+        if (membership !== DEFAULT_NATION_ID || getNationForOwner(state, userId)) {
+          throw createHttpError(409, 'You already belong to or own a nationality');
+        }
+        const duplicate = Object.values(state.nations).some((nation) => nation.name.toLowerCase() === name.toLowerCase());
+        if (duplicate) throw createHttpError(409, 'That nationality name is already in use');
+
+        const id = `nation_${crypto.randomBytes(8).toString('hex')}`;
+        state.nations[id] = {
+          id,
+          name,
+          ownerId: userId,
+          ownerName: username,
+          createdAt: new Date().toISOString(),
+        };
+        state.memberships[userId] = id;
+        delete state.requests[userId];
+        return state.nations[id];
+      });
+      sendJson(res, 201, { nation: result });
+      return;
+    }
+
+    if (body.action === 'request') {
+      const nationId = String(body.nationId || '');
+      const { result } = await mutateState((state) => {
+        const nation = state.nations[nationId];
+        if (!nation || nationId === DEFAULT_NATION_ID) throw createHttpError(404, 'Nationality not found');
+        if (state.memberships[userId] === nationId) throw createHttpError(409, 'You already belong to this nationality');
+        if (getNationForOwner(state, userId)) throw createHttpError(409, 'A nationality owner cannot request membership in another nationality');
+        if (state.requests[userId]) throw createHttpError(409, 'You already have a pending nationality request');
+
+        const request = {
+          userId,
+          username,
+          nationId,
+          requestedAt: new Date().toISOString(),
+        };
+        state.requests[userId] = request;
+        return request;
+      });
+      sendJson(res, 201, { request: result });
+      return;
+    }
+
+    if (body.action === 'approve' || body.action === 'reject') {
+      const requesterId = String(body.userId || '');
+      if (!requesterId) throw createHttpError(400, 'Requesting user ID is required');
+
+      const { result } = await mutateState((state) => {
+        const nation = getNationForOwner(state, userId);
+        if (!nation) throw createHttpError(403, 'Only a nationality owner can review requests');
+        const request = state.requests[requesterId];
+        if (!request || request.nationId !== nation.id) throw createHttpError(404, 'Pending request not found');
+
+        if (body.action === 'approve') {
+          if (getNationForOwner(state, requesterId)) {
+            throw createHttpError(409, 'A nationality owner cannot join another nationality');
+          }
+          state.memberships[requesterId] = nation.id;
+        }
+        delete state.requests[requesterId];
+        return { userId: requesterId, nationId: nation.id, action: body.action };
+      });
+      sendJson(res, 200, result);
+      return;
+    }
+
+    if (body.action === 'leave') {
+      const { result } = await mutateState((state) => {
+        const membership = state.memberships[userId] || DEFAULT_NATION_ID;
+        if (membership === DEFAULT_NATION_ID) throw createHttpError(409, 'You are already in the default nationality');
+        if (getNationForOwner(state, userId)) throw createHttpError(409, 'Nationality owners cannot leave their own nationality');
+        state.memberships[userId] = DEFAULT_NATION_ID;
+        delete state.requests[userId];
+        return { membership: DEFAULT_NATION_ID };
+      });
+      sendJson(res, 200, result);
+      return;
+    }
+
+    if (body.action === 'cancel-request') {
+      await mutateState((state) => {
+        if (!state.requests[userId]) throw createHttpError(404, 'Pending request not found');
+        delete state.requests[userId];
+      });
+      sendJson(res, 200, { cancelled: true });
+      return;
+    }
+
+    throw createHttpError(400, 'Unknown nationality action');
+  } catch (error) {
+    sendJson(res, error.statusCode || 400, { error: error.message || 'Nationality request failed' });
+  }
+}
+
 module.exports = async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -174,6 +367,15 @@ module.exports = async function handler(req, res) {
   }
 
   const url = new URL(req.url, 'https://example.com');
+  if (url.pathname === '/api/leaderboard/nationality') {
+    try {
+      await handleNationality(req, res);
+    } catch (error) {
+      sendJson(res, error.statusCode || 502, { error: error.message || 'Nationality service unavailable' });
+    }
+    return;
+  }
+
   const isTop50 = url.pathname.endsWith('/top50') || url.pathname === '/api/leaderboard/top50';
   const pathParts = url.pathname.split('/').filter(Boolean);
   const pathUserId = pathParts[0] === 'api' && pathParts[1] === 'leaderboard' && pathParts[2] !== 'top50'
@@ -308,6 +510,7 @@ module.exports = async function handler(req, res) {
       };
 
       await addEntry(entry);
+      await ensureDefaultMembership(userId);
       res.writeHead(200);
       res.end(JSON.stringify({ message: 'Leaderboard entry added', entry }));
     } catch (error) {

@@ -1,4 +1,5 @@
 const { normalizeConnectId } = require('../lib/discord-auth');
+const { ensureDefaultMembership } = require('../../lib/nationality-store');
 
 const FIREBASE_URL = process.env.FIREBASE_DB_URL?.replace(/\/$/, '');
 
@@ -131,6 +132,7 @@ module.exports = async function handler(req, res) {
         };
 
         await writeFirebaseRecord(userPath, updatedUserRecord);
+        await ensureDefaultMembership(userId);
         await deleteFirebaseRecord(firebasePath);
 
         res.writeHead(200);
@@ -230,6 +232,7 @@ module.exports = async function handler(req, res) {
         updatedAt: new Date().toISOString(),
       };
       await writeFirebaseRecord(userPath, updatedUserRecord);
+      await ensureDefaultMembership(userId);
       await deleteFirebaseRecord(firebasePath);
 
       res.writeHead(200);
