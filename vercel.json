@@ -1,1 +1,8 @@
-{}
+{
+	"crons": [
+		{
+			"path": "/api/leaderboard/weather?refresh=forecast",
+			"schedule": "0 */6 * * *"
+		}
+	]
+}

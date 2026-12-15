@@ -23,6 +23,9 @@
       .status { color:var(--muted); font-size:12px; }
       .status.error { color:#ff9e7a; }
       .current { display:grid; grid-template-columns:minmax(0,1.3fr) repeat(3,minmax(90px,.55fr)); gap:18px; align-items:center; padding:26px 0; border-bottom:1px solid var(--line); }
+      .current-main { display:flex; align-items:center; gap:12px; min-width:0; }
+      .current-icon { width:104px; height:104px; flex:none; object-fit:contain; padding:5px; border-radius:50%; background:rgba(242,248,251,.92); }
+      .current-copy { min-width:0; }
       .condition { font-size:clamp(28px,5vw,48px); font-weight:800; line-height:1.04; }
       .location { color:var(--muted); font-size:13px; margin-top:7px; }
       .temp { font-size:clamp(44px,7vw,74px); line-height:1; font-weight:700; font-variant-numeric:tabular-nums; }
@@ -35,10 +38,15 @@
       .section-head { display:flex; justify-content:space-between; align-items:baseline; gap:12px; margin:30px 0 12px; }
       h2 { margin:0; font-size:20px; }
       .forecast-note { color:var(--muted); font-size:11px; }
+      .hourly-chart { position:relative; height:280px; border:1px solid var(--line); background:rgba(16,35,44,.78); }
+      #temperature-chart { display:block; width:100%; height:100%; touch-action:pan-y; }
+      .chart-tooltip { position:absolute; z-index:2; display:none; max-width:260px; padding:8px 10px; border:1px solid var(--line); border-radius:5px; background:#08141b; color:var(--ink); font-size:11px; line-height:1.5; pointer-events:none; white-space:nowrap; }
+      .chart-summary { color:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; }
       .forecast { display:grid; grid-template-columns:repeat(9,minmax(102px,1fr)); gap:8px; overflow-x:auto; padding-bottom:8px; }
       .day { min-height:176px; padding:14px 12px; background:rgba(16,35,44,.78); border-top:2px solid var(--cyan); }
       .day:first-child { border-top-color:var(--sun); }
       .day-date { font-size:12px; font-weight:800; }
+      .day-icon { display:block; width:58px; height:58px; margin:9px auto; padding:3px; border-radius:50%; object-fit:contain; background:rgba(242,248,251,.92); }
       .day-label { min-height:38px; margin-top:12px; color:var(--cyan); font-size:13px; font-weight:700; }
       .day-temp { margin-top:8px; font-size:23px; font-weight:700; font-variant-numeric:tabular-nums; }
       .day-meta { margin-top:7px; color:var(--muted); font-size:10px; line-height:1.65; }
@@ -48,6 +56,8 @@
         .toolbar { align-items:flex-start; flex-direction:column; }
         .current { grid-template-columns:1fr 1fr; }
         .current-main { grid-column:1 / -1; }
+        .current-icon { width:88px; height:88px; }
+        .hourly-chart { height:240px; }
         .forecast { grid-template-columns:repeat(9,116px); }
       }
     </style>
@@ -65,7 +75,7 @@
       </div>
 
       <section id="current" class="current" hidden>
-        <div class="current-main"><span class="eyebrow">Current conditions</span><div id="condition" class="condition"></div><div id="location" class="location"></div></div>
+        <div class="current-main"><img id="current-icon" class="current-icon" alt="" /><div class="current-copy"><span class="eyebrow">Current conditions</span><div id="condition" class="condition"></div><div id="location" class="location"></div></div></div>
         <div><span class="metric-label">Temperature</span><div id="temperature" class="temp"></div></div>
         <div><span class="metric-label">Wind</span><div id="wind" class="metric-value"></div></div>
         <div><span class="metric-label">Humidity</span><div id="humidity" class="metric-value"></div></div>
@@ -74,6 +84,14 @@
       <section id="alerts-section" hidden>
         <div class="section-head"><h2>Weather alerts</h2><span class="forecast-note">Severe events possible in the next 72 hours</span></div>
         <div id="alerts" class="alerts"></div>
+      </section>
+
+      <section>
+        <div class="section-head"><h2>Hourly temperature</h2><span id="hourly-summary" class="chart-summary"></span></div>
+        <div id="hourly-chart-wrap" class="hourly-chart">
+          <canvas id="temperature-chart" aria-label="Nine-day hourly temperature forecast in UTC"></canvas>
+          <div id="chart-tooltip" class="chart-tooltip" role="status"></div>
+        </div>
       </section>
 
       <section>
@@ -90,8 +108,22 @@
       let focusedUserId = params.get('userId') || '';
       let selectedNationId = params.get('nationId') || '';
       let isInitialLoad = true;
+      let hourlyPoints = [];
 
       function setText(id, value) { document.getElementById(id).textContent = value; }
+
+      function fallbackIconUrl(condition, rainIntensity, period) {
+        const rainCodes = { light:62, moderate:63, heavy:64 };
+        const conditionCodes = { sunny:period === 'night' ? 51 : 50, cloudy:period === 'night' ? 61 : 60, snow:83, thunderstorm:65, blizzard:83, heatwave:80 };
+        const code = condition === 'rain' ? rainCodes[rainIntensity] || 62 : conditionCodes[condition] || 60;
+        return `https://www.hko.gov.hk/images/HKOWxIconOutline/pic${code}.png`;
+      }
+
+      function setWeatherIcon(image, weather) {
+        image.src = weather.iconUrl || fallbackIconUrl(weather.condition, weather.rainIntensity, weather.period);
+        image.alt = `${weather.label} weather`;
+        image.addEventListener('error', () => { image.hidden = true; }, { once:true });
+      }
 
       function updateNationOptions(nations, selectedId) {
         nationDirectory = nations;
@@ -107,10 +139,15 @@
       function render(weather) {
         document.getElementById('current').hidden = false;
         setText('condition', weather.current.label);
-        setText('location', `${weather.nationName} · ${weather.current.climate} climate · Valid until ${new Date(weather.validUntil).toLocaleTimeString()}`);
+        const currentIcon = document.getElementById('current-icon');
+        currentIcon.hidden = false;
+        setWeatherIcon(currentIcon, weather.current);
+        setText('location', `${weather.nationName} · ${weather.current.climate} · ${weather.current.period} (UTC) · Valid until ${new Date(weather.validUntil).toLocaleTimeString()}`);
         setText('temperature', `${weather.current.temperatureC}°`);
         setText('wind', `${weather.current.windKph} km/h`);
         setText('humidity', `${weather.current.humidityPct}%`);
+        hourlyPoints = weather.hourlyForecast || [];
+        drawTemperatureChart(hourlyPoints);
 
         const forecast = document.getElementById('forecast');
         forecast.replaceChildren(...weather.forecast.map((day) => {
@@ -119,6 +156,10 @@
           const date = document.createElement('div');
           date.className = 'day-date';
           date.textContent = day.dayOffset === 0 ? 'Today' : new Date(`${day.date}T12:00:00Z`).toLocaleDateString(undefined, { weekday:'short', month:'short', day:'numeric', timeZone:'UTC' });
+          const icon = document.createElement('img');
+          icon.className = 'day-icon';
+          icon.loading = 'lazy';
+          setWeatherIcon(icon, day);
           const label = document.createElement('div');
           label.className = 'day-label';
           label.textContent = day.label;
@@ -127,8 +168,11 @@
           temp.textContent = `${day.temperatureC}°`;
           const meta = document.createElement('div');
           meta.className = 'day-meta';
-          meta.textContent = `Rain ${day.rainChancePct}% · Wind ${day.windKph} km/h · Confidence ${day.confidencePct}%`;
-          card.append(date, label, temp, meta);
+          const rainText = day.rainChancePct != null
+            ? `Simulated rain chance ${day.rainChancePct}%`
+            : 'Simulated rain chance unavailable';
+          meta.textContent = `${day.period} (UTC) · ${rainText} · Wind ${day.windKph} km/h · Confidence ${day.confidencePct}%`;
+          card.append(date, icon, label, temp, meta);
           return card;
         }));
 
@@ -145,9 +189,121 @@
           card.append(title, time);
           return card;
         }));
-        setText('confidence-note', `9-day outlook · ${weather.forecast.length} forecast periods`);
+        const forecastUpdated = weather.forecastGeneratedAt || weather.generatedAt;
+        const forecastExpiry = weather.forecastValidUntil;
+        const updateNote = forecastExpiry
+          ? ` · next refresh ${new Date(forecastExpiry).toLocaleTimeString()}`
+          : '';
+        setText('confidence-note', `9-day outlook · updated ${new Date(forecastUpdated).toLocaleTimeString()}${updateNote}`);
         statusEl.className = 'status';
         statusEl.textContent = `Updated ${new Date(weather.generatedAt).toLocaleTimeString()}`;
+      }
+
+      function drawTemperatureChart(points) {
+        const canvas = document.getElementById('temperature-chart');
+        const context = canvas.getContext('2d');
+        const bounds = canvas.getBoundingClientRect();
+        if (!context || bounds.width <= 0 || !points.length) return;
+
+        const ratio = window.devicePixelRatio || 1;
+        canvas.width = Math.round(bounds.width * ratio);
+        canvas.height = Math.round(bounds.height * ratio);
+        context.setTransform(ratio, 0, 0, ratio, 0, 0);
+
+        const width = bounds.width;
+        const height = bounds.height;
+        const pad = { top:22, right:16, bottom:34, left:42 };
+        const plotWidth = width - pad.left - pad.right;
+        const plotHeight = height - pad.top - pad.bottom;
+        const temperatures = points.map((point) => Number(point.temperatureC));
+        const low = Math.floor((Math.min(...temperatures) - 2) / 5) * 5;
+        const high = Math.ceil((Math.max(...temperatures) + 2) / 5) * 5;
+        const range = Math.max(5, high - low);
+        const xAt = (index) => pad.left + (index / Math.max(1, points.length - 1)) * plotWidth;
+        const yAt = (value) => pad.top + ((high - value) / range) * plotHeight;
+
+        context.clearRect(0, 0, width, height);
+        context.font = '10px Manrope, sans-serif';
+        context.textBaseline = 'middle';
+        for (let value = low; value <= high; value += 5) {
+          const y = yAt(value);
+          context.strokeStyle = 'rgba(163,184,197,.16)';
+          context.lineWidth = 1;
+          context.beginPath();
+          context.moveTo(pad.left, y);
+          context.lineTo(width - pad.right, y);
+          context.stroke();
+          context.fillStyle = '#a3b8c5';
+          context.textAlign = 'right';
+          context.fillText(`${value}°`, pad.left - 8, y);
+        }
+
+        points.forEach((point, index) => {
+          if (point.hourUTC !== 0 || index === 0) return;
+          const x = xAt(index);
+          context.setLineDash([3, 5]);
+          context.strokeStyle = 'rgba(163,184,197,.2)';
+          context.beginPath();
+          context.moveTo(x, pad.top);
+          context.lineTo(x, height - pad.bottom);
+          context.stroke();
+          context.setLineDash([]);
+          context.fillStyle = '#a3b8c5';
+          context.textAlign = 'center';
+          context.fillText(new Date(point.timestamp).toLocaleDateString(undefined, { weekday:'short', day:'numeric', timeZone:'UTC' }), x, height - 14);
+        });
+
+        const gradient = context.createLinearGradient(0, pad.top, 0, height - pad.bottom);
+        gradient.addColorStop(0, 'rgba(119,220,232,.28)');
+        gradient.addColorStop(1, 'rgba(119,220,232,0)');
+        context.beginPath();
+        points.forEach((point, index) => {
+          const x = xAt(index);
+          const y = yAt(point.temperatureC);
+          if (index === 0) context.moveTo(x, y);
+          else context.lineTo(x, y);
+        });
+        context.lineTo(xAt(points.length - 1), height - pad.bottom);
+        context.lineTo(xAt(0), height - pad.bottom);
+        context.closePath();
+        context.fillStyle = gradient;
+        context.fill();
+
+        context.beginPath();
+        points.forEach((point, index) => {
+          const x = xAt(index);
+          const y = yAt(point.temperatureC);
+          if (index === 0) context.moveTo(x, y);
+          else context.lineTo(x, y);
+        });
+        context.strokeStyle = '#77dce8';
+        context.lineWidth = 2.5;
+        context.lineJoin = 'round';
+        context.lineCap = 'round';
+        context.stroke();
+
+        const minimum = Math.min(...temperatures);
+        const maximum = Math.max(...temperatures);
+        setText('hourly-summary', `${minimum}°–${maximum}°C · ${points.length} hourly points · UTC`);
+      }
+
+      function showChartTooltip(event) {
+        if (!hourlyPoints.length) return;
+        const canvas = document.getElementById('temperature-chart');
+        const wrap = document.getElementById('hourly-chart-wrap');
+        const bounds = canvas.getBoundingClientRect();
+        const localX = Math.max(0, Math.min(bounds.width, event.clientX - bounds.left));
+        const index = Math.round((localX / bounds.width) * (hourlyPoints.length - 1));
+        const point = hourlyPoints[index];
+        const tooltip = document.getElementById('chart-tooltip');
+        const time = new Date(point.timestamp).toLocaleString(undefined, { weekday:'short', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit', timeZone:'UTC', timeZoneName:'short' });
+        const rainText = point.rainChancePct != null
+          ? ` · Simulated rain chance ${point.rainChancePct}%`
+          : ' · Simulated rain chance unavailable';
+        tooltip.textContent = `${time} · ${point.temperatureC}°C · ${point.label}${rainText}`;
+        tooltip.style.display = 'block';
+        tooltip.style.left = `${Math.max(4, Math.min(wrap.clientWidth - tooltip.offsetWidth - 4, localX + 12))}px`;
+        tooltip.style.top = '8px';
       }
 
       async function loadWeather() {
@@ -172,7 +328,14 @@
             const first = data.nations.find((nation) => nation.id === selectedNationId) || data.nations[0];
             selectedNationId = first.id;
             select.value = first.id;
-            render(first.weather);
+            if (first.weather) {
+              render(first.weather);
+            } else {
+              isInitialLoad = false;
+              focusedUserId = '';
+              await loadWeather();
+              return;
+            }
           } else {
             throw new Error('No nationality weather is available');
           }
@@ -194,6 +357,12 @@
         history.replaceState(null, '', next);
         loadWeather();
       });
+
+      document.getElementById('temperature-chart').addEventListener('pointermove', showChartTooltip);
+      document.getElementById('temperature-chart').addEventListener('pointerleave', () => {
+        document.getElementById('chart-tooltip').style.display = 'none';
+      });
+      window.addEventListener('resize', () => drawTemperatureChart(hourlyPoints));
 
       loadWeather();
       setInterval(loadWeather, 60000);

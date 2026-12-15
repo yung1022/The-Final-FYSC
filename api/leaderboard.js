@@ -15,6 +15,7 @@ const FIREBASE_URL = process.env.FIREBASE_DB_URL?.replace(/\/$/, '');
 const FIREBASE_PATH = 'leaderboard';
 const COUNTER_PATH = 'counter';
 const TOP_LIMIT = 50;
+const WEATHER_SNAPSHOT_VERSION = 9;
 
 function databaseUrl(path) {
   if (!FIREBASE_URL) {
@@ -42,6 +43,59 @@ function firebaseUrl(key = '') {
 function counterUrl(key = '') {
   const suffix = key ? `/${encodeURIComponent(key)}` : '';
   return databaseUrl(`${COUNTER_PATH}${suffix}`);
+}
+
+function weatherForecastUrl(nationId) {
+  return databaseUrl(`nationality-weather/${encodeURIComponent(nationId)}`);
+}
+
+async function readWeatherForecast(nationId) {
+  const response = await fetch(weatherForecastUrl(nationId));
+  if (!response.ok) throw new Error(`Weather forecast read failed with HTTP ${response.status}`);
+  return response.json();
+}
+
+async function writeWeatherForecast(nationId, weather) {
+  const snapshot = {
+    nationId,
+    nationName: weather.nationName,
+    version: WEATHER_SNAPSHOT_VERSION,
+    generatedAt: weather.generatedAt,
+    validUntil: weather.forecastValidUntil,
+    forecast: weather.forecast,
+    hourlyForecast: weather.hourlyForecast,
+    alerts: weather.alerts,
+  };
+  const response = await fetch(weatherForecastUrl(nationId), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(snapshot),
+  });
+  if (!response.ok) throw new Error(`Weather forecast write failed with HTTP ${response.status}`);
+  return snapshot;
+}
+
+async function weatherForNation(nation, now = Date.now()) {
+  const generated = getNationWeather(nation, now);
+  const snapshot = await readWeatherForecast(nation.id);
+  if (!snapshot || snapshot.version !== WEATHER_SNAPSHOT_VERSION || Date.parse(snapshot.validUntil) <= now) return generated;
+  return {
+    ...generated,
+    forecastGeneratedAt: snapshot.generatedAt,
+    forecastValidUntil: snapshot.validUntil,
+    forecast: snapshot.forecast,
+    hourlyForecast: snapshot.hourlyForecast,
+    alerts: snapshot.alerts,
+  };
+}
+
+function hasCronAuthorization(req) {
+  const secret = process.env.CRON_SECRET || process.env.WEATHER_CRON_SECRET;
+  if (!secret) return false;
+  const authorization = String(req.headers.authorization || '');
+  const expected = Buffer.from(`Bearer ${secret}`);
+  const received = Buffer.from(authorization);
+  return received.length === expected.length && crypto.timingSafeEqual(received, expected);
 }
 
 async function readCounter() {
@@ -384,6 +438,30 @@ module.exports = async function handler(req, res) {
     }
 
     try {
+      if (url.searchParams.get('refresh') === 'forecast') {
+        if (!hasCronAuthorization(req)) {
+          sendJson(res, process.env.CRON_SECRET || process.env.WEATHER_CRON_SECRET ? 401 : 503, {
+            error: process.env.CRON_SECRET || process.env.WEATHER_CRON_SECRET
+              ? 'Unauthorized forecast refresh'
+              : 'CRON_SECRET is not configured',
+          });
+          return;
+        }
+
+        const state = await readState();
+        const refreshedAt = Date.now();
+        const nations = Object.values(state.nations);
+        await Promise.all(nations.map(async (nation) => {
+          const weather = getNationWeather(nation, refreshedAt);
+          await writeWeatherForecast(nation.id, weather);
+        }));
+        sendJson(res, 200, {
+          refreshed: nations.length,
+          refreshedAt: new Date(refreshedAt).toISOString(),
+        });
+        return;
+      }
+
       const state = await readState();
       const userId = url.searchParams.get('userId');
       const requestedNationId = url.searchParams.get('nationId');
@@ -394,7 +472,7 @@ module.exports = async function handler(req, res) {
         sendJson(res, 200, {
           userId,
           nation: { id: nation.id, name: nation.name },
-          weather: getNationWeather(nation),
+          weather: await weatherForNation(nation),
           nations: nationDirectory,
         });
         return;
@@ -408,7 +486,7 @@ module.exports = async function handler(req, res) {
         }
         sendJson(res, 200, {
           nation: { id: nation.id, name: nation.name },
-          weather: getNationWeather(nation),
+          weather: await weatherForNation(nation),
           nations: nationDirectory,
         });
         return;
@@ -418,7 +496,6 @@ module.exports = async function handler(req, res) {
         nations: Object.values(state.nations).map((nation) => ({
           id: nation.id,
           name: nation.name,
-          weather: getNationWeather(nation),
         })),
       });
     } catch (error) {

@@ -61,8 +61,7 @@ SAMPLE_NATIONS = {
     "memberships": {},
     "requests": {},
 }
-
-
+SAMPLE_FORECASTS = {}
 def nation_member_count(nation_id):
     return sum(1 for membership in SAMPLE_NATIONS["memberships"].values() if membership == nation_id)
 
@@ -102,50 +101,110 @@ def seed_nations(entries):
             SAMPLE_NATIONS["memberships"].setdefault(user_id, "default")
 
 
-def weather_for_moment(nation, timestamp, seed_key):
+def is_heatwave_day(nation_id, timestamp):
+    week_seconds = 7 * 86400
+    day_start = int(timestamp // 86400) * 86400
+    current_week = int(day_start // week_seconds)
+    for week_offset in (-1, 0):
+        week = current_week + week_offset
+        seed = int.from_bytes(hashlib.sha256(f"{nation_id}|heatwave-week:{week}".encode()).digest()[:8], "big")
+        rng = random.Random(seed)
+        if rng.random() >= 0.12:
+            continue
+        start = week * week_seconds + int(rng.random() * 7) * 86400
+        duration = (3 + int(rng.random() * 3)) * 86400
+        if start <= day_start < start + duration:
+            return True
+    return False
+
+
+def weather_for_day(nation, day_start, day_offset):
     nation_id = str(nation.get("id") or "default")
     nation_seed = int.from_bytes(hashlib.sha256(nation_id.encode()).digest()[:4], "big")
-    climates = [
-        {"name": "Tropical", "base": 27, "amplitude": 3, "rain": 0.44},
-        {"name": "Arid", "base": 29, "amplitude": 11, "rain": 0.08},
-        {"name": "Temperate", "base": 14, "amplitude": 14, "rain": 0.29},
-        {"name": "Continental", "base": 8, "amplitude": 22, "rain": 0.31},
-        {"name": "Polar", "base": -8, "amplitude": 18, "rain": 0.35},
-    ]
-    climate = climates[nation_seed % len(climates)]
+    climate = {
+        "name": "Temperate",
+        "base": 16 + ((nation_seed % 7) - 3) * 0.55,
+        "amplitude": 6 + ((nation_seed >> 8) % 5) * 0.8,
+        "rain": 0.24 + ((nation_seed >> 12) % 8) * 0.01,
+    }
     southern = bool((nation_seed >> 4) & 1)
-    moment = datetime.fromtimestamp(timestamp, timezone.utc)
+    moment = datetime.fromtimestamp(day_start + 12 * 3600, timezone.utc)
     seasonal = math.cos(2 * math.pi * (moment.timetuple().tm_yday - 172) / 365) * (-1 if southern else 1)
-    seed = int.from_bytes(hashlib.sha256(f"{nation_id}|{seed_key}".encode()).digest()[:8], "big")
+    seed = int.from_bytes(hashlib.sha256(f"{nation_id}|daily:{moment.date().isoformat()}".encode()).digest()[:8], "big")
     rng = random.Random(seed)
-    temperature = climate["base"] + climate["amplitude"] * seasonal + (rng.random() - 0.5) * 9
+    base_temperature = climate["base"] + climate["amplitude"] * seasonal + (rng.random() - 0.5) * 3
     humidity = round(max(20, min(98, 30 + rng.random() * 65)))
     wind = round(5 + rng.random() * 58)
     moisture = max(0.02, min(0.88, climate["rain"] + ((humidity - 50) / 100) * 0.35 + rng.random() * 0.18 - 0.07))
-    thunder = max(0, min(0.88, ((temperature - 12) / 25) * (humidity / 100) * moisture * 1.8)) if temperature > 12 else 0
-    blizzard = max(0, min(0.9, ((-temperature - 1) / 18) * (wind / 65) * moisture * 2.2)) if temperature < -1 else 0
-    roll = rng.random()
+    thunder = max(0, min(0.3, ((base_temperature - 10) / 20) * (humidity / 100) * moisture * 1.6)) if base_temperature > 10 else 0
+    blizzard = max(0, min(0.12, ((8 - base_temperature) / 14) * (wind / 65) * moisture * 1.6)) if base_temperature < 8 else 0
+    heatwave_probability = max(0, min(0.15, ((base_temperature - 20) / 10) * (humidity / 100) * 0.35)) if base_temperature > 20 else 0
+    heatwave = is_heatwave_day(nation_id, day_start)
+    if heatwave:
+        base_temperature = max(base_temperature, 29 + rng.random() * 2)
 
-    if temperature < -1 and roll < blizzard:
+    roll = rng.random()
+    if heatwave:
+        condition = "heatwave"
+    elif roll < blizzard:
         condition = "blizzard"
-    elif temperature > 12 and roll < thunder:
+    elif roll < blizzard + thunder:
         condition = "thunderstorm"
-    elif roll < moisture:
-        condition = "snow" if temperature < 1 else "rain"
-    elif humidity > 83 and rng.random() < 0.45:
-        condition = "fog"
-    elif humidity > 68 or rng.random() < 0.48:
+    elif roll < blizzard + thunder + moisture:
+        condition = "rain"
+    elif humidity > 68 or rng.random() < 0.55:
         condition = "cloudy"
     else:
         condition = "sunny"
 
-    labels = {"sunny": "Sunny", "cloudy": "Cloudy", "rain": "Rain", "snow": "Snow", "fog": "Fog", "thunderstorm": "Thunderstorm", "blizzard": "Blizzard"}
+    rain_intensity = None
+    if condition == "rain":
+        rain_amount = (rng.random() ** 2) * moisture * 35
+        rain_intensity = "heavy" if rain_amount >= 7 else "moderate" if rain_amount >= 2 else "light"
+    if condition == "heatwave":
+        base_temperature = max(base_temperature, 29 + rng.random() * 2)
+    elif condition == "blizzard":
+        base_temperature = min(base_temperature, -2 - rng.random() * 3)
+
+    labels = {"sunny": "Sunny", "cloudy": "Cloudy", "rain": "Rain", "thunderstorm": "Thunderstorm", "blizzard": "Blizzard", "heatwave": "Heatwave"}
+    rain_chance = round(max(0, min(95, moisture * 100)))
     return {
-        "condition": condition, "label": labels[condition],
-        "temperatureC": round(temperature), "windKph": wind,
-        "humidityPct": humidity, "rainChancePct": round(moisture * 100),
-        "eventChances": {"thunderstorm": round(thunder * 100), "blizzard": round(blizzard * 100)},
-        "climate": climate["name"], "date": moment.date().isoformat(),
+        "condition": condition,
+        "label": f"{rain_intensity.title()} rain" if rain_intensity else labels[condition],
+        "rainIntensity": rain_intensity,
+        "baseTemperature": base_temperature,
+        "windKph": wind,
+        "humidityPct": humidity,
+        "rainChancePct": rain_chance,
+        "rainChanceSource": "Simulated weather forecast",
+        "eventChances": {
+            "thunderstorm": round(thunder * 100),
+            "blizzard": round(blizzard * 100),
+            "heatwave": max(55, 88 - day_offset * 4) if heatwave else round(heatwave_probability * 100),
+        },
+        "climate": climate["name"],
+        "date": moment.date().isoformat(),
+        "dayOffset": day_offset,
+        "confidencePct": round(max(42, min(91, 91 - day_offset * 5.5))),
+    }
+
+
+def weather_at_hour(daily, timestamp):
+    moment = datetime.fromtimestamp(timestamp, timezone.utc)
+    is_night = moment.hour < 6 or moment.hour >= 18
+    daily_cycle = math.cos(((moment.hour - 15) / 24) * math.pi * 2) * 3.2
+    temperature = daily["baseTemperature"] + daily_cycle
+    public_daily = {key: value for key, value in daily.items() if key != "baseTemperature"}
+    if daily["condition"] == "rain":
+        icon_code = {"light": 62, "moderate": 63, "heavy": 64}[daily["rainIntensity"]]
+    else:
+        icon_code = {"sunny": 51 if is_night else 50, "cloudy": 61 if is_night else 60, "thunderstorm": 65, "blizzard": 83, "heatwave": 80}.get(daily["condition"], 60)
+    return {
+        **public_daily,
+        "iconCode": icon_code,
+        "iconUrl": f"https://www.hko.gov.hk/images/HKOWxIconOutline/pic{icon_code}.png",
+        "period": "night" if is_night else "day",
+        "temperatureC": round(temperature),
     }
 
 
@@ -153,35 +212,73 @@ def nation_weather(nation, now=None):
     now = now or datetime.now(timezone.utc).timestamp()
     nation_id = str(nation.get("id") or "default")
     hour_slot = int(now // 3600)
-    current = weather_for_moment(nation, now, f"hour:{hour_slot}")
     now_date = datetime.fromtimestamp(now, timezone.utc).date()
     day_start = datetime.combine(now_date, datetime.min.time(), timezone.utc).timestamp()
     forecast = []
     alerts = []
     forecast_cycle = int(now // (6 * 3600))
-    for day_offset in range(9):
-        timestamp = day_start + day_offset * 86400 + 12 * 3600
-        forecast_day = datetime.fromtimestamp(timestamp, timezone.utc).date().isoformat()
-        item = weather_for_moment(nation, timestamp, f"forecast:{forecast_day}:{forecast_cycle}")
-        item["dayOffset"] = day_offset
-        item["confidencePct"] = round(max(42, min(91, 91 - day_offset * 5.5)))
-        forecast.append(item)
+    daily_profiles = []
+    for day_offset in range(10):
+        profile = weather_for_day(nation, day_start + day_offset * 86400, day_offset)
+        daily_profiles.append(profile)
+        if day_offset >= 9:
+            continue
+        forecast.append(weather_at_hour(profile, day_start + day_offset * 86400 + 15 * 3600))
         if day_offset <= 2:
-            for event, probability in item["eventChances"].items():
-                if probability >= 20:
+            for event, probability in profile["eventChances"].items():
+                if probability >= 10:
                     alerts.append({
                         "event": event,
-                        "label": "Blizzard" if event == "blizzard" else "Thunderstorm",
+                        "label": "Blizzard" if event == "blizzard" else "Heatwave" if event == "heatwave" else "Thunderstorm",
                         "probabilityPct": probability,
-                        "date": item["date"],
+                        "date": profile["date"],
                         "dayOffset": day_offset,
                     })
+    first_forecast_hour = int(now // 3600) * 3600
+    current = weather_at_hour(daily_profiles[0], now)
+    hourly_forecast = []
+    hourly_count = 9 * 24 - datetime.fromtimestamp(now, timezone.utc).hour
+    for hour_offset in range(hourly_count):
+        timestamp = first_forecast_hour + hour_offset * 3600
+        day_offset = int((timestamp - day_start) // 86400)
+        profile = daily_profiles[max(0, min(9, day_offset))]
+        point = weather_at_hour(profile, timestamp)
+        hourly_forecast.append({
+            "timestamp": datetime.fromtimestamp(timestamp, timezone.utc).isoformat(),
+            "hourUTC": datetime.fromtimestamp(timestamp, timezone.utc).hour,
+            "dayOffset": day_offset,
+            "temperatureC": point["temperatureC"],
+            "condition": point["condition"],
+            "label": point["label"],
+            "iconCode": point["iconCode"],
+            "iconUrl": point["iconUrl"],
+            "period": point["period"],
+            "rainChancePct": point.get("rainChancePct"),
+            "rainChanceSource": point.get("rainChanceSource"),
+        })
     alerts.sort(key=lambda alert: (alert["dayOffset"], -alert["probabilityPct"]))
     return {
         "nationId": nation_id, "nationName": nation.get("name") or "Default",
         "generatedAt": datetime.fromtimestamp(now, timezone.utc).isoformat(),
         "validUntil": datetime.fromtimestamp((hour_slot + 1) * 3600, timezone.utc).isoformat(),
-        "current": current, "forecast": forecast, "alerts": alerts,
+        "forecastValidUntil": datetime.fromtimestamp((forecast_cycle + 1) * 6 * 3600, timezone.utc).isoformat(),
+        "current": current, "forecast": forecast, "hourlyForecast": hourly_forecast, "alerts": alerts,
+    }
+
+
+def weather_with_snapshot(nation, now=None):
+    now = now or datetime.now(timezone.utc).timestamp()
+    generated = nation_weather(nation, now)
+    snapshot = SAMPLE_FORECASTS.get(str(nation.get("id") or "default"))
+    if not snapshot or datetime.fromisoformat(snapshot["validUntil"]).timestamp() <= now:
+        return generated
+    return {
+        **generated,
+        "forecastGeneratedAt": snapshot["generatedAt"],
+        "forecastValidUntil": snapshot["validUntil"],
+        "forecast": snapshot["forecast"],
+        "hourlyForecast": snapshot["hourlyForecast"],
+        "alerts": snapshot["alerts"],
     }
 
 
@@ -266,6 +363,24 @@ class RepositoryHandler(SimpleHTTPRequestHandler):
         entries = read_entries()
         seed_nations(entries)
         query = parse_qs(urlparse(self.path).query)
+        if query.get("refresh", [""])[0] == "forecast":
+            refreshed_at = datetime.now(timezone.utc).timestamp()
+            nations = list(SAMPLE_NATIONS["nations"].values())
+            for nation in nations:
+                weather = nation_weather(nation, refreshed_at)
+                SAMPLE_FORECASTS[nation["id"]] = {
+                    "generatedAt": weather["generatedAt"],
+                    "validUntil": weather["forecastValidUntil"],
+                    "forecast": weather["forecast"],
+                    "hourlyForecast": weather["hourlyForecast"],
+                    "alerts": weather["alerts"],
+                }
+            self.send_json(200, {
+                "refreshed": len(nations),
+                "refreshedAt": datetime.fromtimestamp(refreshed_at, timezone.utc).isoformat(),
+            })
+            return
+
         user_id = query.get("userId", [""])[0]
         requested_nation_id = query.get("nationId", [""])[0]
         nations = list(SAMPLE_NATIONS["nations"].values())
@@ -277,7 +392,7 @@ class RepositoryHandler(SimpleHTTPRequestHandler):
             self.send_json(200, {
                 "userId": user_id,
                 "nation": {"id": nation["id"], "name": nation["name"]},
-                "weather": nation_weather(nation),
+                "weather": weather_with_snapshot(nation),
                 "nations": directory,
             })
             return
@@ -289,17 +404,12 @@ class RepositoryHandler(SimpleHTTPRequestHandler):
                 return
             self.send_json(200, {
                 "nation": {"id": nation["id"], "name": nation["name"]},
-                "weather": nation_weather(nation),
+                "weather": weather_with_snapshot(nation),
                 "nations": directory,
             })
             return
 
-        self.send_json(200, {
-            "nations": [
-                {"id": nation["id"], "name": nation["name"], "weather": nation_weather(nation)}
-                for nation in nations
-            ],
-        })
+        self.send_json(200, {"nations": directory})
 
     def do_POST(self):
         pathname = unquote(urlparse(self.path).path)
