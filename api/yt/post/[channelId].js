@@ -1,7 +1,18 @@
 const { offlineGrowthAt, currentUnixTime } = require('../../../lib/offline-growth');
+const { getNationWeather } = require('../../../lib/nationality-weather');
+const { readState } = require('../../../lib/nationality-store');
 
 const MIN_YT_GROWTH = 1000;
 const MAX_YT_GROWTH = 5000;
+const WEATHER_GROWTH_MULTIPLIERS = {
+  sunny: 1,
+  cloudy: 1.05,
+  fog: 1.08,
+  rain: 1.12,
+  snow: 1.18,
+  thunderstorm: 1.25,
+  blizzard: 1.4,
+};
 
 function sanitizeNumber(value, fallback = 0) {
   const numeric = Number(value ?? fallback);
@@ -69,6 +80,18 @@ async function saveUser(userId, entry) {
   return entry;
 }
 
+async function weatherGrowthMultiplier(userId) {
+  try {
+    const state = await readState();
+    const nationId = state.memberships[userId] || 'default';
+    const nation = state.nations[nationId] || state.nations.default;
+    const condition = getNationWeather(nation).current.condition;
+    return WEATHER_GROWTH_MULTIPLIERS[condition] || 1;
+  } catch (error) {
+    return 1;
+  }
+}
+
 module.exports = async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
@@ -113,7 +136,8 @@ module.exports = async function handler(req, res) {
     const previousYtGrowth = sanitizeNumber(user.ytgrowth, 0);
     const previousTempsub = sanitizeNumber(user.tempsub, 0);
     const previousOfflineduration = sanitizeNumber(user.ytofflineduration, now);
-    const addedGrowth = MIN_YT_GROWTH + Math.random() * (MAX_YT_GROWTH - MIN_YT_GROWTH);
+    const baseGrowth = MIN_YT_GROWTH + Math.random() * (MAX_YT_GROWTH - MIN_YT_GROWTH);
+    const addedGrowth = Math.round(baseGrowth * await weatherGrowthMultiplier(user.userId) * 100) / 100;
     const tempSubGain = offlineGrowthAt(previousYtGrowth, previousOfflineduration, now);
 
     const next = {

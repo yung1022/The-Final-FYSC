@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const { displayedSubscribers, sortByDisplayedSubscribers } = require('../lib/offline-growth');
+const { getNationWeather } = require('../lib/nationality-weather');
 const { getSessionFromRequest, requireDiscordSession } = require('./lib/discord-auth');
 const {
   DEFAULT_NATION_ID,
@@ -372,6 +373,56 @@ module.exports = async function handler(req, res) {
       await handleNationality(req, res);
     } catch (error) {
       sendJson(res, error.statusCode || 502, { error: error.message || 'Nationality service unavailable' });
+    }
+    return;
+  }
+
+  if (url.pathname === '/api/leaderboard/weather') {
+    if (req.method !== 'GET') {
+      sendJson(res, 405, { error: 'Method not allowed' });
+      return;
+    }
+
+    try {
+      const state = await readState();
+      const userId = url.searchParams.get('userId');
+      const requestedNationId = url.searchParams.get('nationId');
+      const nationDirectory = Object.values(state.nations).map((nation) => ({ id: nation.id, name: nation.name }));
+      if (userId) {
+        const nationId = state.memberships[userId] || DEFAULT_NATION_ID;
+        const nation = state.nations[nationId] || state.nations[DEFAULT_NATION_ID];
+        sendJson(res, 200, {
+          userId,
+          nation: { id: nation.id, name: nation.name },
+          weather: getNationWeather(nation),
+          nations: nationDirectory,
+        });
+        return;
+      }
+
+      if (requestedNationId) {
+        const nation = state.nations[requestedNationId];
+        if (!nation) {
+          sendJson(res, 404, { error: 'Nationality not found' });
+          return;
+        }
+        sendJson(res, 200, {
+          nation: { id: nation.id, name: nation.name },
+          weather: getNationWeather(nation),
+          nations: nationDirectory,
+        });
+        return;
+      }
+
+      sendJson(res, 200, {
+        nations: Object.values(state.nations).map((nation) => ({
+          id: nation.id,
+          name: nation.name,
+          weather: getNationWeather(nation),
+        })),
+      });
+    } catch (error) {
+      sendJson(res, 502, { error: error.message || 'Weather service unavailable' });
     }
     return;
   }

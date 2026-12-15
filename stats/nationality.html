@@ -19,6 +19,8 @@
       nav { display:flex; flex-wrap:wrap; gap:8px; }
       nav a { color:var(--ink); text-decoration:none; border:1px solid var(--line); background:var(--panel); padding:9px 12px; border-radius:6px; font-weight:700; }
       .status { margin:0 0 18px; color:var(--muted); font-size:13px; }
+      .sample-switcher { display:flex; align-items:center; gap:10px; margin:0 0 18px; }
+      .sample-switcher label { color:var(--muted); font-size:12px; }
       .status.error, .error { color:var(--red); }
       .layout { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(280px,.9fr); gap:28px; align-items:start; }
       section { border-top:1px solid var(--line); padding-top:16px; }
@@ -53,9 +55,13 @@
     <main class="shell">
       <header>
         <div><span class="eyebrow">Community groups</span><h1>Nationalities</h1></div>
-        <nav><a href="/api/discord/login">Connect Discord</a><a href="/stats">Stats</a><a href="/stats/users.html">Users</a><a href="/stats/battles.html">Battles</a><a href="/stats/global.html">Global</a></nav>
+        <nav><a href="/api/discord/login">Connect Discord</a><a href="/stats">Stats</a><a href="/stats/weather.html">Weather</a><a href="/stats/users.html">Users</a><a href="/stats/battles.html">Battles</a><a href="/stats/global.html">Global</a></nav>
       </header>
       <p id="status" class="status">Loading nationality data...</p>
+      <div class="sample-switcher">
+        <label for="sample-user">Sample user</label>
+        <select id="sample-user" aria-label="Select sample user"></select>
+      </div>
 
       <section id="current" class="current" hidden>
         <span class="eyebrow">Your nationality</span>
@@ -97,6 +103,8 @@
       let data = null;
       let busy = false;
 
+      const params = new URLSearchParams(location.search);
+
       async function sendAction(action, values = {}) {
         if (busy) return;
         busy = true;
@@ -106,7 +114,7 @@
             method:'POST',
             credentials:'same-origin',
             headers:{ 'Content-Type':'application/json' },
-            body:JSON.stringify({ action, ...values }),
+            body:JSON.stringify({ action, nationUserId:params.get('nationUserId') || '', ...values }),
           });
           const result = await response.json();
           if (!response.ok) throw new Error(result.error || `Request failed (${response.status})`);
@@ -245,7 +253,9 @@
 
       async function load() {
         try {
-          const response = await fetch('/api/leaderboard/nationality', { cache:'no-store', credentials:'same-origin' });
+          const nationUserId = params.get('nationUserId') || '';
+          const query = nationUserId ? `?nationUserId=${encodeURIComponent(nationUserId)}` : '';
+          const response = await fetch(`/api/leaderboard/nationality${query}`, { cache:'no-store', credentials:'same-origin' });
           const result = await response.json();
           if (!response.ok) throw new Error(result.error || `Request failed (${response.status})`);
           data = result;
@@ -257,12 +267,38 @@
         }
       }
 
+      async function populateSampleUsers() {
+        const select = document.getElementById('sample-user');
+        try {
+          const response = await fetch('/api/leaderboard', { cache:'no-store' });
+          const entries = await response.json();
+          select.replaceChildren(...(Array.isArray(entries) ? entries.slice(0, 50) : []).map((entry) => {
+            const option = document.createElement('option');
+            const id = String(entry.userId || entry.id || '');
+            option.value = id;
+            option.textContent = `${entry.name || entry.displayName || 'Unknown'} · ${Math.round(Number(entry.subscribers) || 0).toLocaleString()} subs`;
+            return option;
+          }));
+          const currentId = params.get('nationUserId') || '';
+          if (currentId) select.value = currentId;
+        } catch (_) {
+          select.hidden = true;
+        }
+      }
+
+      document.getElementById('sample-user').addEventListener('change', (event) => {
+        const next = new URL(location.href);
+        next.searchParams.set('nationUserId', event.target.value);
+        location.replace(next.toString());
+      });
+
       document.getElementById('create-form').addEventListener('submit', (event) => {
         event.preventDefault();
         const name = document.getElementById('nation-name').value.trim();
         sendAction('create', { name });
       });
 
+      populateSampleUsers();
       load();
       setInterval(() => { if (!busy) load(); }, 15000);
     </script>
