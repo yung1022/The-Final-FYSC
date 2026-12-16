@@ -55,6 +55,13 @@
       .day-temp { margin-top:8px; font-size:23px; font-weight:700; font-variant-numeric:tabular-nums; }
       .day-meta { margin-top:7px; color:var(--muted); font-size:10px; line-height:1.65; }
       .empty { color:var(--muted); padding:18px 0; }
+      .imminent-change { grid-column:1 / -1; display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:10px 14px; border:1px solid var(--line); border-radius:8px; background:rgba(16,35,44,.78); }
+      .imminent-change[hidden] { display:none; }
+      .imminent-from { color:var(--muted); }
+      .imminent-arrow { font-size:20px; font-weight:800; }
+      .imminent-icon { width:30px; height:30px; object-fit:contain; }
+      .imminent-to { font-weight:700; }
+      .imminent-note { color:var(--muted); font-size:12px; margin-left:auto; }
       @media (max-width:760px) {
         header { align-items:flex-start; flex-direction:column; }
         .toolbar { align-items:flex-start; flex-direction:column; }
@@ -83,6 +90,13 @@
         <div><span class="metric-label">Temperature</span><div id="temperature" class="temp"></div></div>
         <div><span class="metric-label">Wind</span><div id="wind" class="metric-value"></div></div>
         <div><span class="metric-label">Humidity</span><div id="humidity" class="metric-value"></div></div>
+        <div id="imminent-change" class="imminent-change" hidden>
+          <span id="imminent-from" class="imminent-from"></span>
+          <span class="imminent-arrow" aria-hidden="true">→</span>
+          <img id="imminent-icon" class="imminent-icon" alt="" />
+          <span id="imminent-to" class="imminent-to"></span>
+          <span id="imminent-note" class="imminent-note"></span>
+        </div>
       </section>
 
       <section id="alerts-section" hidden>
@@ -131,6 +145,22 @@
         image.addEventListener('error', () => { image.hidden = true; }, { once:true });
       }
 
+      // "Huge change soon" banner: when the backend flags a big condition jump
+      // arriving within the hour at high confidence, show a from → to arrow.
+      function renderImminentChange(change) {
+        const banner = document.getElementById('imminent-change');
+        if (!change) { banner.hidden = true; return; }
+        const icon = document.getElementById('imminent-icon');
+        icon.hidden = false;
+        icon.src = change.toIconUrl || fallbackIconUrl(change.toCondition, null, 'day');
+        icon.alt = `${change.toLabel} weather`;
+        icon.addEventListener('error', () => { icon.hidden = true; }, { once:true });
+        setText('imminent-from', change.fromLabel);
+        setText('imminent-to', change.toLabel);
+        setText('imminent-note', `within ${change.leadMinutes} min · ${change.confidencePct}% confident`);
+        banner.hidden = false;
+      }
+
       function updateNationOptions(nations, selectedId) {
         nationDirectory = nations;
         select.replaceChildren(...nations.map((nation) => {
@@ -152,6 +182,7 @@
         setText('temperature', `${weather.current.temperatureC}°`);
         setText('wind', `${weather.current.windKph} km/h`);
         setText('humidity', `${weather.current.humidityPct}%`);
+        renderImminentChange(weather.imminentChange);
         hourlyPoints = weather.hourlyForecast || [];
         drawTemperatureChart(hourlyPoints);
 

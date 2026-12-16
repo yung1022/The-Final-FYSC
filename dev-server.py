@@ -524,6 +524,54 @@ def nation_weather(nation, now=None):
         "validUntil": datetime.fromtimestamp((hour_slot + 1) * 3600, timezone.utc).isoformat(),
         "forecastValidUntil": datetime.fromtimestamp((forecast_cycle + 1) * 6 * 3600, timezone.utc).isoformat(),
         "current": current, "forecast": forecast, "hourlyForecast": hourly_forecast, "alerts": alerts,
+        "imminentChange": imminent_change(hourly_forecast, current["condition"], now),
+    }
+
+
+def imminent_change(hourly_forecast, current_condition, now):
+    """Imminent-change detector: if the current condition differs greatly from
+    the next hour's condition (big jump on the severity ladder) and that change
+    is imminent (within an hour) and high-confidence (a short lead time means
+    the forecast is nearly certain), surface it as a "from this to that soon"
+    arrow for the UI."""
+    if not current_condition or not hourly_forecast:
+        return None
+    current_ms = int(now // 3600) * 3600
+    next_point = None
+    for point in hourly_forecast:
+        stamp = datetime.fromisoformat(point["timestamp"])
+        if stamp.timestamp() > current_ms:
+            next_point = point
+            break
+    if next_point is None:
+        return None
+    lead_minutes = round((stamp.timestamp() - now) / 60)
+    # Only flag changes arriving within an hour; anything further out is just
+    # the ordinary hourly forecast, and only "huge" severity jumps count.
+    if lead_minutes > 60:
+        return None
+    rank = {"sunny": 0, "partlyCloudy": 1, "cloudy": 2, "rain": 3,
+            "thunderstorm": 4, "blizzard": 4, "heatwave": 4}
+    jump = abs(rank.get(next_point["condition"], 0) - rank.get(current_condition, 0))
+    if jump < 2:
+        return None
+    # High confidence: shorter lead time = more certainty.
+    confidence_pct = round(max(70, min(100, 100 - lead_minutes * 0.6)))
+    if confidence_pct < 70:
+        return None
+    return {
+        "fromCondition": current_condition,
+        "toCondition": next_point["condition"],
+        "fromLabel": "Rain" if current_condition == "rain" else {
+            "sunny": "Sunny", "partlyCloudy": "Sunny Periods", "cloudy": "Cloudy", "rain": "Rain",
+            "thunderstorm": "Thunderstorms", "blizzard": "Blizzard", "heatwave": "Hot",
+        }.get(current_condition, current_condition),
+        "toLabel": next_point["label"],
+        "toIconCode": next_point["iconCode"],
+        "toIconUrl": next_point["iconUrl"],
+        "leadMinutes": lead_minutes,
+        "startingAt": next_point["timestamp"],
+        "confidencePct": confidence_pct,
     }
 
 
