@@ -38,9 +38,12 @@
       .section-head { display:flex; justify-content:space-between; align-items:baseline; gap:12px; margin:30px 0 12px; }
       h2 { margin:0; font-size:20px; }
       .forecast-note { color:var(--muted); font-size:11px; }
-      .hourly-chart { position:relative; height:280px; border:1px solid var(--line); background:rgba(16,35,44,.78); overflow-x:auto; overflow-y:hidden; }
+      .hourly-chart { position:relative; height:280px; border:1px solid var(--line); background:rgba(16,35,44,.78); overflow-x:auto; overflow-y:hidden; cursor:grab; }
+      .hourly-chart.dragging { cursor:grabbing; }
+      .hourly-chart::-webkit-scrollbar { height:8px; }
+      .hourly-chart::-webkit-scrollbar-thumb { background:var(--line); border-radius:4px; }
       .hourly-chart-inner { position:relative; height:100%; min-width:100%; }
-      #temperature-chart { display:block; height:100%; touch-action:pan-y; }
+      #temperature-chart { display:block; height:100%; touch-action:auto; user-select:none; }
       .chart-tooltip { position:absolute; z-index:2; display:none; max-width:260px; padding:8px 10px; border:1px solid var(--line); border-radius:5px; background:#08141b; color:var(--ink); font-size:11px; line-height:1.5; pointer-events:none; white-space:nowrap; }
       .chart-summary { color:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; }
       .forecast { display:grid; grid-template-columns:repeat(9,minmax(102px,1fr)); gap:8px; overflow-x:auto; padding-bottom:8px; }
@@ -217,7 +220,7 @@
 
         // HKO-style hourly strip: every hour gets a fixed-width column, and the
         // strip scrolls horizontally instead of squeezing labels together.
-        const hourColumn = 14; // px per hourly point
+        const hourColumn = 26; // px per hourly point: wide enough for one 24px icon
         const minLeftPad = 42;
         const cssWidth = Math.max(inner.clientWidth || 0, minLeftPad + 16 + points.length * hourColumn);
         canvas.style.width = `${cssWidth}px`;
@@ -234,7 +237,7 @@
         const height = bounds.height;
         // Layout mirrors HKO's hourly forecast strip: weather icons in a row on
         // top, the temperature curve beneath, and hour/day labels at the bottom.
-        const iconSize = 26;
+        const iconSize = 24;
         const pad = { top:iconSize + 16, right:16, bottom:34, left:42 };
         const plotWidth = width - pad.left - pad.right;
         const plotHeight = height - pad.top - pad.bottom;
@@ -286,9 +289,8 @@
 
         // Row of official HKO weather icons above the curve, one per hour
         // column (spaced out when columns would overlap).
-        const iconStep = 1; // one icon per hour column; the strip scrolls
+        // One icon per hour column; the strip scrolls instead of squeezing.
         points.forEach((point, index) => {
-          if (index % iconStep !== 0) return;
           const image = iconImageCache[point.iconCode]
             || (iconImageCache[point.iconCode] = createIconImage(point.iconCode));
           const x = xAt(index) - iconSize / 2;
@@ -406,7 +408,50 @@
         loadWeather();
       });
 
-      document.getElementById('temperature-chart').addEventListener('pointermove', showChartTooltip);
+      // Cursor drag-to-scroll: hold and drag the chart to pan sideways, like
+      // the HKO hourly strip. Touch devices already pan natively.
+      (function enableChartDrag() {
+        const wrap = document.getElementById('hourly-chart-wrap');
+        let dragging = false;
+        let moved = false;
+        let startX = 0;
+        let startScroll = 0;
+
+        wrap.addEventListener('pointerdown', (event) => {
+          if (event.pointerType !== 'mouse' || event.button !== 0) return;
+          dragging = true;
+          moved = false;
+          startX = event.clientX;
+          startScroll = wrap.scrollLeft;
+          wrap.classList.add('dragging');
+          wrap.setPointerCapture(event.pointerId);
+        });
+        wrap.addEventListener('pointermove', (event) => {
+          if (!dragging) {
+            showChartTooltip(event);
+            return;
+          }
+          const delta = event.clientX - startX;
+          if (Math.abs(delta) > 3) moved = true;
+          wrap.scrollLeft = startScroll - delta;
+        });
+        wrap.addEventListener('pointerup', () => {
+          dragging = false;
+          wrap.classList.remove('dragging');
+        });
+        wrap.addEventListener('pointercancel', () => {
+          dragging = false;
+          wrap.classList.remove('dragging');
+        });
+        wrap.addEventListener('pointerleave', (event) => {
+          if (!dragging) document.getElementById('chart-tooltip').style.display = 'none';
+        });
+        // Suppress accidental tooltip flicker right after a drag.
+        wrap.addEventListener('click', (event) => {
+          if (moved) { event.stopPropagation(); event.preventDefault(); moved = false; }
+        }, true);
+      })();
+
       document.getElementById('temperature-chart').addEventListener('pointerleave', () => {
         document.getElementById('chart-tooltip').style.display = 'none';
       });
