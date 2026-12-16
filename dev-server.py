@@ -369,6 +369,35 @@ def rain_intensity_for_hour(nation_id, hourly, hour):
     return "heavy" if rain_amount >= 7 else "moderate" if rain_amount >= 2 else "light"
 
 
+def current_condition_for_hour(nation_id, forecast_condition, timestamp):
+    """Live observation of the current hour. The hourly forecast carries most
+    of the weight, but a small seeded random factor lets the actual reading
+    drift one step away from the forecast, so the current condition can differ
+    from what the forecast said for this hour (real weather vs its own
+    outlook)."""
+    if forecast_condition in ("blizzard", "heatwave"):
+        return forecast_condition
+    stamp = datetime.fromtimestamp(timestamp, timezone.utc).strftime("%Y-%m-%dT%H")
+    seed = int.from_bytes(hashlib.sha256(f"{nation_id}|current:{stamp}".encode()).digest()[:8], "big")
+    rng = random.Random(seed)
+    order = ["sunny", "partlyCloudy", "cloudy", "rain", "thunderstorm"]
+    index = max(0, order.index(forecast_condition) if forecast_condition in order else 0)
+    # ~72% of hours the observation matches the hourly forecast exactly;
+    # otherwise it drifts one step drier or wetter.
+    roll = rng.random()
+    drift = 0 if roll < 0.72 else -1 if roll < 0.86 else 1
+    return order[max(0, min(len(order) - 1, index + drift))]
+
+
+def current_temperature_noise(nation_id, timestamp):
+    """Small observation noise on the live temperature, so the current reading
+    doesn't sit exactly on the forecast curve."""
+    stamp = datetime.fromtimestamp(timestamp, timezone.utc).strftime("%Y-%m-%dT%H")
+    seed = int.from_bytes(hashlib.sha256(f"{nation_id}|current-temp:{stamp}".encode()).digest()[:8], "big")
+    rng = random.Random(seed)
+    return round((rng.random() - 0.5) * 2.4)
+
+
 def weather_at_hour(daily, timestamp):
     moment = datetime.fromtimestamp(timestamp, timezone.utc)
     is_night = moment.hour < 6 or moment.hour >= 18
@@ -417,7 +446,6 @@ def nation_weather(nation, now=None):
                         "dayOffset": day_offset,
                     })
     first_forecast_hour = int(now // 3600) * 3600
-    current = weather_at_hour(daily_profiles[0][0], now)
     hourly_forecast = []
     hourly_count = 9 * 24 - datetime.fromtimestamp(now, timezone.utc).hour
     for hour_offset in range(hourly_count):
@@ -463,6 +491,32 @@ def nation_weather(nation, now=None):
             "rainChancePct": round(max(0, min(95, moisture * 100))),
             "rainChanceSource": "Simulated weather forecast",
         })
+    # The live reading is anchored to the current hour's slot in the hourly
+    # forecast (mostly), with a small seeded random deviation and observation
+    # noise, so it doesn't have to equal the daily forecast's condition.
+    utc_hour = datetime.fromtimestamp(now, timezone.utc).hour
+    current_condition = current_condition_for_hour(
+        nation_id,
+        hourly_forecast[0]["condition"] if hourly_forecast else daily_profiles[0][0]["condition"],
+        now,
+    )
+    current_rain_intensity = rain_intensity_for_hour(nation_id, daily_profiles[0][1], utc_hour) if current_condition == "rain" else None
+    if current_condition == "rain":
+        current_icon_code = {"light": 62, "moderate": 63, "heavy": 64}[current_rain_intensity]
+    else:
+        current_icon_code = {"sunny": 51 if utc_hour < 6 or utc_hour >= 18 else 50, "partlyCloudy": 51, "cloudy": 76 if utc_hour < 6 or utc_hour >= 18 else 60, "thunderstorm": 65, "blizzard": 83, "heatwave": 90}.get(current_condition, 60)
+    current = {
+        **weather_at_hour(daily_profiles[0][0], now),
+        "condition": current_condition,
+        "rainIntensity": current_rain_intensity,
+        "label": f"{current_rain_intensity.title()} rain" if current_rain_intensity else {
+            "sunny": "Sunny", "partlyCloudy": "Sunny Periods", "cloudy": "Cloudy", "rain": "Rain",
+            "thunderstorm": "Thunderstorms", "blizzard": "Blizzard", "heatwave": "Hot",
+        }[current_condition],
+        "iconCode": current_icon_code,
+        "iconUrl": f"https://www.hko.gov.hk/images/HKOWxIconOutline/pic{current_icon_code}.png",
+        "temperatureC": weather_at_hour(daily_profiles[0][0], now)["temperatureC"] + current_temperature_noise(nation_id, now),
+    }
     alerts.sort(key=lambda alert: (alert["dayOffset"], -alert["probabilityPct"]))
     return {
         "nationId": nation_id, "nationName": nation.get("name") or "Default",
