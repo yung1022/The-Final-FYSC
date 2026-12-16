@@ -89,15 +89,6 @@ async function weatherForNation(nation, now = Date.now()) {
   };
 }
 
-function hasCronAuthorization(req) {
-  const secret = process.env.CRON_SECRET || process.env.WEATHER_CRON_SECRET;
-  if (!secret) return false;
-  const authorization = String(req.headers.authorization || '');
-  const expected = Buffer.from(`Bearer ${secret}`);
-  const received = Buffer.from(authorization);
-  return received.length === expected.length && crypto.timingSafeEqual(received, expected);
-}
-
 async function readCounter() {
   const response = await fetch(counterUrl());
   if (!response.ok) {
@@ -439,15 +430,6 @@ module.exports = async function handler(req, res) {
 
     try {
       if (url.searchParams.get('refresh') === 'forecast') {
-        if (!hasCronAuthorization(req)) {
-          sendJson(res, process.env.CRON_SECRET || process.env.WEATHER_CRON_SECRET ? 401 : 503, {
-            error: process.env.CRON_SECRET || process.env.WEATHER_CRON_SECRET
-              ? 'Unauthorized forecast refresh'
-              : 'CRON_SECRET is not configured',
-          });
-          return;
-        }
-
         const state = await readState();
         const refreshedAt = Date.now();
         const nations = Object.values(state.nations);

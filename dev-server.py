@@ -62,6 +62,7 @@ SAMPLE_NATIONS = {
     "requests": {},
 }
 SAMPLE_FORECASTS = {}
+SAMPLE_WEATHER_SNAPSHOT_VERSION = 10
 def nation_member_count(nation_id):
     return sum(1 for membership in SAMPLE_NATIONS["memberships"].values() if membership == nation_id)
 
@@ -101,21 +102,57 @@ def seed_nations(entries):
             SAMPLE_NATIONS["memberships"].setdefault(user_id, "default")
 
 
-def is_heatwave_day(nation_id, timestamp):
+def _smoothstep(t):
+    x = max(0.0, min(1.0, t))
+    return x * x * (3 - 2 * x)
+
+
+def heatwave_window(nation_id, week):
     week_seconds = 7 * 86400
-    day_start = int(timestamp // 86400) * 86400
-    current_week = int(day_start // week_seconds)
-    for week_offset in (-1, 0):
-        week = current_week + week_offset
-        seed = int.from_bytes(hashlib.sha256(f"{nation_id}|heatwave-week:{week}".encode()).digest()[:8], "big")
-        rng = random.Random(seed)
-        if rng.random() >= 0.12:
+    seed = int.from_bytes(hashlib.sha256(f"{nation_id}|heatwave-week:{week}".encode()).digest()[:8], "big")
+    rng = random.Random(seed)
+    if rng.random() >= 0.12:
+        return None
+    start = week * week_seconds + int(rng.random() * 7) * 86400
+    duration = (3 + int(rng.random() * 3)) * 86400
+    return {
+        "start": start,
+        "end": start + duration,
+        # Deterministic per-event strength so the whole ramp shares one shape.
+        "peakBoost": 6 + rng.random() * 4,
+        "floorTemperature": 29 + rng.random() * 2,
+    }
+
+
+def heatwave_at(nation_id, timestamp):
+    """Smooth 0..1 heatwave intensity: fully intense inside the event window
+    and ramping up/down over one day on each side, so temperatures form a
+    smooth bulge instead of a square spike."""
+    week_seconds = 7 * 86400
+    ramp = 86400
+    week = int(timestamp // week_seconds)
+    intensity = 0.0
+    window = None
+    # Durations can spill across week boundaries, so scan neighbouring weeks.
+    for week_offset in (-2, -1, 0, 1):
+        candidate = heatwave_window(nation_id, week + week_offset)
+        if not candidate:
             continue
-        start = week * week_seconds + int(rng.random() * 7) * 86400
-        duration = (3 + int(rng.random() * 3)) * 86400
-        if start <= day_start < start + duration:
-            return True
-    return False
+        ramped_start = candidate["start"] - ramp
+        ramped_end = candidate["end"] + ramp
+        if timestamp < ramped_start or timestamp > ramped_end:
+            continue
+        if timestamp < candidate["start"]:
+            t = (timestamp - ramped_start) / ramp
+        elif timestamp >= candidate["end"]:
+            t = (ramped_end - timestamp) / ramp
+        else:
+            t = 1.0
+        value = _smoothstep(t)
+        if value > intensity:
+            intensity = value
+            window = candidate
+    return {"intensity": intensity, "window": window}
 
 
 def weather_for_day(nation, day_start, day_offset):
@@ -139,12 +176,11 @@ def weather_for_day(nation, day_start, day_offset):
     thunder = max(0, min(0.3, ((base_temperature - 10) / 20) * (humidity / 100) * moisture * 1.6)) if base_temperature > 10 else 0
     blizzard = max(0, min(0.12, ((8 - base_temperature) / 14) * (wind / 65) * moisture * 1.6)) if base_temperature < 8 else 0
     heatwave_probability = max(0, min(0.15, ((base_temperature - 20) / 10) * (humidity / 100) * 0.35)) if base_temperature > 20 else 0
-    heatwave = is_heatwave_day(nation_id, day_start)
-    if heatwave:
-        base_temperature = max(base_temperature, 29 + rng.random() * 2)
+    heatwave = heatwave_at(nation_id, day_start + 12 * 3600)
+    heatwave_active = heatwave["intensity"] >= 0.999
 
     roll = rng.random()
-    if heatwave:
+    if heatwave_active:
         condition = "heatwave"
     elif roll < blizzard:
         condition = "blizzard"
@@ -161,14 +197,18 @@ def weather_for_day(nation, day_start, day_offset):
     if condition == "rain":
         rain_amount = (rng.random() ** 2) * moisture * 35
         rain_intensity = "heavy" if rain_amount >= 7 else "moderate" if rain_amount >= 2 else "light"
-    if condition == "heatwave":
-        base_temperature = max(base_temperature, 29 + rng.random() * 2)
-    elif condition == "blizzard":
+    # Apply the heatwave as a smooth anomaly across the ramp instead of a
+    # hard clamp, so adjacent days blend into the peak temperature.
+    if heatwave["intensity"] > 0:
+        base_temperature += heatwave["intensity"] * heatwave["window"]["peakBoost"]
+        if heatwave_active:
+            base_temperature = max(base_temperature, heatwave["window"]["floorTemperature"])
+    if condition == "blizzard":
         base_temperature = min(base_temperature, -2 - rng.random() * 3)
 
     labels = {"sunny": "Sunny", "cloudy": "Cloudy", "rain": "Rain", "thunderstorm": "Thunderstorm", "blizzard": "Blizzard", "heatwave": "Heatwave"}
     rain_chance = round(max(0, min(95, moisture * 100)))
-    return {
+    profile = {
         "condition": condition,
         "label": f"{rain_intensity.title()} rain" if rain_intensity else labels[condition],
         "rainIntensity": rain_intensity,
@@ -180,13 +220,82 @@ def weather_for_day(nation, day_start, day_offset):
         "eventChances": {
             "thunderstorm": round(thunder * 100),
             "blizzard": round(blizzard * 100),
-            "heatwave": max(55, 88 - day_offset * 4) if heatwave else round(heatwave_probability * 100),
+            "heatwave": max(55, 88 - day_offset * 4) if heatwave_active else round(heatwave_probability * 100),
         },
         "climate": climate["name"],
         "date": moment.date().isoformat(),
         "dayOffset": day_offset,
         "confidencePct": round(max(42, min(91, 91 - day_offset * 5.5))),
     }
+    # Hourly refinement context: the continuous fields the hourly forecast
+    # interpolates between days, plus the raw ingredients for per-hour
+    # probability calculations.
+    hourly_context = {
+        "date": moment.date().isoformat(),
+        "moisture": moisture,
+        "humidity": humidity,
+        "windKph": wind,
+        "baseTemperature": base_temperature,
+        "heatwaveActive": heatwave_active,
+    }
+    return profile, hourly_context
+
+
+def blend_across_days(daily_profiles, day_start, timestamp, selector):
+    """Interpolate a per-day value across time so hourly points blend smoothly
+    between neighbouring days (each day's profile is anchored at local noon)."""
+    count = len(daily_profiles)
+    day_index = max(0, min(count - 1, int((timestamp - day_start) // 86400)))
+    center = day_start + day_index * 86400 + 12 * 3600
+    frac = (timestamp - center) / 86400
+    other_index = day_index - 1 if frac < 0 else day_index + 1
+    if other_index < 0 or other_index >= count:
+        return selector(daily_profiles[day_index][1])
+    t = 0.5 * (1 - math.cos(math.pi * abs(frac)))
+    return selector(daily_profiles[day_index][1]) * (1 - t) + selector(daily_profiles[other_index][1]) * t
+
+
+def hourly_conditions_for_day(nation_id, hourly):
+    """Deterministic per-hour condition sequence for one day. Weather evolves
+    hour by hour (rain can build and clear) but is fully derived from seeds,
+    so it never flickers between calls and stays stable once issued."""
+    seed = int.from_bytes(hashlib.sha256(f"{nation_id}|hourly:{hourly['date']}".encode()).digest()[:8], "big")
+    rng = random.Random(seed)
+    conditions = []
+    previous = None
+
+    for hour in range(24):
+        temperature = hourly["baseTemperature"] + math.cos(((hour - 15) / 24) * math.pi * 2) * 3.2
+        weights = {
+            "blizzard": max(0, min(0.12, ((8 - temperature) / 14) * (hourly["windKph"] / 65) * hourly["moisture"] * 1.6)) if temperature < 8 else 0,
+            "thunderstorm": max(0, min(0.3, ((temperature - 10) / 20) * (hourly["humidity"] / 100) * hourly["moisture"] * 1.6)) if temperature > 10 else 0,
+            "rain": max(0.02, min(0.88, hourly["moisture"])),
+            "cloudy": max(0.2, min(0.5, 0.2 + (hourly["humidity"] / 100) * 0.3)),
+            "sunny": 0.35,
+            "heatwave": 10 if hourly["heatwaveActive"] else 0,
+        }
+        # Persistence: weather systems last several hours instead of flickering.
+        if previous and previous != "heatwave":
+            weights[previous] *= 2.2
+
+        roll = rng.random() * sum(weights.values())
+        condition = "sunny"
+        for name, weight in weights.items():
+            if roll < weight:
+                condition = name
+                break
+            roll -= weight
+        conditions.append(condition)
+        previous = condition
+
+    return conditions
+
+
+def rain_intensity_for_hour(nation_id, hourly, hour):
+    seed = int.from_bytes(hashlib.sha256(f"{nation_id}|hourly-rain:{hourly['date']}:{hour}".encode()).digest()[:8], "big")
+    rng = random.Random(seed)
+    rain_amount = (rng.random() ** 2) * hourly["moisture"] * 35
+    return "heavy" if rain_amount >= 7 else "moderate" if rain_amount >= 2 else "light"
 
 
 def weather_at_hour(daily, timestamp):
@@ -218,9 +327,11 @@ def nation_weather(nation, now=None):
     alerts = []
     forecast_cycle = int(now // (6 * 3600))
     daily_profiles = []
+    hourly_conditions_by_day = []
     for day_offset in range(10):
-        profile = weather_for_day(nation, day_start + day_offset * 86400, day_offset)
-        daily_profiles.append(profile)
+        profile, hourly = weather_for_day(nation, day_start + day_offset * 86400, day_offset)
+        daily_profiles.append((profile, hourly))
+        hourly_conditions_by_day.append(hourly_conditions_for_day(nation_id, hourly))
         if day_offset >= 9:
             continue
         forecast.append(weather_at_hour(profile, day_start + day_offset * 86400 + 15 * 3600))
@@ -235,26 +346,51 @@ def nation_weather(nation, now=None):
                         "dayOffset": day_offset,
                     })
     first_forecast_hour = int(now // 3600) * 3600
-    current = weather_at_hour(daily_profiles[0], now)
+    current = weather_at_hour(daily_profiles[0][0], now)
     hourly_forecast = []
     hourly_count = 9 * 24 - datetime.fromtimestamp(now, timezone.utc).hour
     for hour_offset in range(hourly_count):
         timestamp = first_forecast_hour + hour_offset * 3600
+        moment = datetime.fromtimestamp(timestamp, timezone.utc)
+        hour = moment.hour
         day_offset = int((timestamp - day_start) // 86400)
-        profile = daily_profiles[max(0, min(9, day_offset))]
-        point = weather_at_hour(profile, timestamp)
+        index = max(0, min(9, day_offset))
+        profile, hourly = daily_profiles[index]
+
+        # Smoothly blended continuous fields (each day anchored at noon).
+        temperature = blend_across_days(daily_profiles, day_start, timestamp, lambda h: h["baseTemperature"]) \
+            + math.cos(((hour - 15) / 24) * math.pi * 2) * 3.2
+        humidity = round(blend_across_days(daily_profiles, day_start, timestamp, lambda h: h["humidity"]))
+        wind = round(blend_across_days(daily_profiles, day_start, timestamp, lambda h: h["windKph"]))
+        moisture = blend_across_days(daily_profiles, day_start, timestamp, lambda h: h["moisture"])
+
+        # Hourly-refined condition from the day's deterministic sequence.
+        condition = hourly_conditions_by_day[index][hour]
+        rain_intensity = rain_intensity_for_hour(nation_id, hourly, hour) if condition == "rain" else None
+        is_night = hour < 6 or hour >= 18
+        if condition == "rain":
+            icon_code = {"light": 62, "moderate": 63, "heavy": 64}[rain_intensity]
+        else:
+            icon_code = {"sunny": 51 if is_night else 50, "cloudy": 61 if is_night else 60, "thunderstorm": 65, "blizzard": 83, "heatwave": 80}.get(condition, 60)
+        label = f"{rain_intensity.title()} rain" if rain_intensity else {
+            "sunny": "Sunny", "cloudy": "Cloudy", "rain": "Rain",
+            "thunderstorm": "Thunderstorm", "blizzard": "Blizzard", "heatwave": "Heatwave",
+        }[condition]
+
         hourly_forecast.append({
-            "timestamp": datetime.fromtimestamp(timestamp, timezone.utc).isoformat(),
-            "hourUTC": datetime.fromtimestamp(timestamp, timezone.utc).hour,
+            "timestamp": moment.isoformat(),
+            "hourUTC": hour,
             "dayOffset": day_offset,
-            "temperatureC": point["temperatureC"],
-            "condition": point["condition"],
-            "label": point["label"],
-            "iconCode": point["iconCode"],
-            "iconUrl": point["iconUrl"],
-            "period": point["period"],
-            "rainChancePct": point.get("rainChancePct"),
-            "rainChanceSource": point.get("rainChanceSource"),
+            "temperatureC": round(temperature),
+            "condition": condition,
+            "label": label,
+            "iconCode": icon_code,
+            "iconUrl": f"https://www.hko.gov.hk/images/HKOWxIconOutline/pic{icon_code}.png",
+            "period": "night" if is_night else "day",
+            "windKph": wind,
+            "humidityPct": humidity,
+            "rainChancePct": round(max(0, min(95, moisture * 100))),
+            "rainChanceSource": "Simulated weather forecast",
         })
     alerts.sort(key=lambda alert: (alert["dayOffset"], -alert["probabilityPct"]))
     return {
@@ -270,7 +406,7 @@ def weather_with_snapshot(nation, now=None):
     now = now or datetime.now(timezone.utc).timestamp()
     generated = nation_weather(nation, now)
     snapshot = SAMPLE_FORECASTS.get(str(nation.get("id") or "default"))
-    if not snapshot or datetime.fromisoformat(snapshot["validUntil"]).timestamp() <= now:
+    if not snapshot or snapshot.get("version") != SAMPLE_WEATHER_SNAPSHOT_VERSION or datetime.fromisoformat(snapshot["validUntil"]).timestamp() <= now:
         return generated
     return {
         **generated,
@@ -369,6 +505,7 @@ class RepositoryHandler(SimpleHTTPRequestHandler):
             for nation in nations:
                 weather = nation_weather(nation, refreshed_at)
                 SAMPLE_FORECASTS[nation["id"]] = {
+                    "version": SAMPLE_WEATHER_SNAPSHOT_VERSION,
                     "generatedAt": weather["generatedAt"],
                     "validUntil": weather["forecastValidUntil"],
                     "forecast": weather["forecast"],
