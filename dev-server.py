@@ -63,6 +63,70 @@ SAMPLE_NATIONS = {
 }
 SAMPLE_FORECASTS = {}
 SAMPLE_WEATHER_SNAPSHOT_VERSION = 10
+SAMPLE_COOLDOWN_BYPASS = {"active": False}
+
+
+def describe_forecast_change(previous, weather):
+    previous = previous if isinstance(previous, dict) else {}
+    previous_by_date = {day["date"]: day for day in previous.get("forecast", [])}
+    forecast_changes = []
+    temperature_delta_sum = 0.0
+    temperature_compared = 0
+
+    for day in weather["forecast"]:
+        before = previous_by_date.get(day["date"])
+        if not before:
+            forecast_changes.append({
+                "date": day["date"], "dayOffset": day["dayOffset"], "type": "new",
+                "condition": day["condition"], "temperatureC": day["temperatureC"],
+            })
+            continue
+        temperature_delta = round(day["temperatureC"] - before["temperatureC"], 1)
+        if temperature_delta:
+            temperature_delta_sum += temperature_delta
+            temperature_compared += 1
+        if before["condition"] != day["condition"] or temperature_delta:
+            forecast_changes.append({
+                "date": day["date"], "dayOffset": day["dayOffset"], "type": "changed",
+                "condition": day["condition"] if before["condition"] == day["condition"] else f"{before['condition']} → {day['condition']}",
+                "previousTemperatureC": before["temperatureC"],
+                "temperatureC": day["temperatureC"],
+                "temperatureDeltaC": temperature_delta,
+            })
+
+    next_alerts = {(alert["event"], alert["date"]): alert for alert in weather["alerts"]}
+    previous_alerts = {(alert["event"], alert["date"]): alert for alert in (previous or {}).get("alerts", [])}
+    alerts_added = [alert for key, alert in next_alerts.items() if key not in previous_alerts]
+    alerts_removed = [alert for key, alert in previous_alerts.items() if key not in next_alerts]
+
+    previous_hourly = {point["timestamp"]: point for point in (previous or {}).get("hourlyForecast", [])}
+    hourly_condition_changes = 0
+    hourly_max_temperature_delta = 0
+    for point in weather["hourlyForecast"]:
+        before = previous_hourly.get(point["timestamp"])
+        if not before:
+            continue
+        if before["condition"] != point["condition"]:
+            hourly_condition_changes += 1
+        hourly_max_temperature_delta = max(hourly_max_temperature_delta, abs(point["temperatureC"] - before["temperatureC"]))
+
+    average_temperature_delta = round(temperature_delta_sum / temperature_compared, 1) if temperature_compared else 0
+    changed = bool(forecast_changes or alerts_added or alerts_removed or hourly_condition_changes)
+    return {
+        "changed": changed,
+        "summary": (
+            f"{len(forecast_changes)} daily change(s), avg temp shift {'+' if average_temperature_delta > 0 else ''}{average_temperature_delta}°C, "
+            f"{hourly_condition_changes} hourly condition change(s)"
+        ) if changed else "No changes since the previous forecast",
+        "averageTemperatureDeltaC": average_temperature_delta,
+        "forecastChanges": forecast_changes,
+        "alertsAdded": alerts_added,
+        "alertsRemoved": alerts_removed,
+        "hourly": {
+            "conditionChanges": hourly_condition_changes,
+            "maxTemperatureDeltaC": round(hourly_max_temperature_delta, 1),
+        },
+    }
 def nation_member_count(nation_id):
     return sum(1 for membership in SAMPLE_NATIONS["memberships"].values() if membership == nation_id)
 
@@ -406,7 +470,17 @@ def weather_with_snapshot(nation, now=None):
     now = now or datetime.now(timezone.utc).timestamp()
     generated = nation_weather(nation, now)
     snapshot = SAMPLE_FORECASTS.get(str(nation.get("id") or "default"))
-    if not snapshot or snapshot.get("version") != SAMPLE_WEATHER_SNAPSHOT_VERSION or datetime.fromisoformat(snapshot["validUntil"]).timestamp() <= now:
+    snapshot_usable = (
+        snapshot
+        and snapshot.get("version") == SAMPLE_WEATHER_SNAPSHOT_VERSION
+        and datetime.fromisoformat(snapshot["validUntil"]).timestamp() > now
+    )
+    if snapshot_usable and SAMPLE_COOLDOWN_BYPASS.get("active"):
+        # A one-time cooldown bypass ignores the cached snapshot once, serving
+        # a freshly generated forecast, then the bypass is consumed.
+        SAMPLE_COOLDOWN_BYPASS["active"] = False
+        return {**generated, "cooldownBypassed": True}
+    if not snapshot_usable:
         return generated
     return {
         **generated,
@@ -461,6 +535,10 @@ class RepositoryHandler(SimpleHTTPRequestHandler):
     def do_GET(self):
         pathname = unquote(urlparse(self.path).path)
 
+        if pathname == "/api/leaderboard/weather/cooldown":
+            self.handle_weather_cooldown()
+            return
+
         if pathname == "/api/leaderboard/weather":
             self.handle_weather_get()
             return
@@ -495,6 +573,18 @@ class RepositoryHandler(SimpleHTTPRequestHandler):
 
         super().do_GET()
 
+    def handle_weather_cooldown(self):
+        if self.command == "POST":
+            bypass = {"active": True, "createdAt": datetime.now(timezone.utc).isoformat()}
+            SAMPLE_COOLDOWN_BYPASS.update(bypass)
+            self.send_json(200, {
+                "cooldownBypassArmed": True,
+                "note": "The next weather read will ignore the forecast cooldown once, then this bypass is consumed.",
+                "bypass": bypass,
+            })
+            return
+        self.send_json(200, {"cooldownBypassArmed": bool(SAMPLE_COOLDOWN_BYPASS.get("active")), "bypass": SAMPLE_COOLDOWN_BYPASS})
+
     def handle_weather_get(self):
         entries = read_entries()
         seed_nations(entries)
@@ -502,7 +592,9 @@ class RepositoryHandler(SimpleHTTPRequestHandler):
         if query.get("refresh", [""])[0] == "forecast":
             refreshed_at = datetime.now(timezone.utc).timestamp()
             nations = list(SAMPLE_NATIONS["nations"].values())
+            results = []
             for nation in nations:
+                previous = SAMPLE_FORECASTS.get(nation["id"])
                 weather = nation_weather(nation, refreshed_at)
                 SAMPLE_FORECASTS[nation["id"]] = {
                     "version": SAMPLE_WEATHER_SNAPSHOT_VERSION,
@@ -512,9 +604,16 @@ class RepositoryHandler(SimpleHTTPRequestHandler):
                     "hourlyForecast": weather["hourlyForecast"],
                     "alerts": weather["alerts"],
                 }
+                results.append({
+                    "nationId": nation["id"],
+                    "nationName": nation["name"],
+                    "previousGeneratedAt": previous["generatedAt"] if previous else None,
+                    **describe_forecast_change(previous, weather),
+                })
             self.send_json(200, {
                 "refreshed": len(nations),
                 "refreshedAt": datetime.fromtimestamp(refreshed_at, timezone.utc).isoformat(),
+                "nations": results,
             })
             return
 
@@ -550,6 +649,10 @@ class RepositoryHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         pathname = unquote(urlparse(self.path).path)
+
+        if pathname == "/api/leaderboard/weather/cooldown":
+            self.handle_weather_cooldown()
+            return
 
         if pathname == "/api/leaderboard/nationality":
             self.handle_nationality_post()

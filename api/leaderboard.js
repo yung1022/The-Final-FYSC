@@ -49,6 +49,91 @@ function weatherForecastUrl(nationId) {
   return databaseUrl(`nationality-weather/${encodeURIComponent(nationId)}`);
 }
 
+const WEATHER_COOLDOWN_BYPASS_PATH = 'nationality-weather-cooldown-bypass';
+
+function cooldownBypassUrl() {
+  return databaseUrl(WEATHER_COOLDOWN_BYPASS_PATH);
+}
+
+async function readCooldownBypass() {
+  const response = await fetch(cooldownBypassUrl());
+  if (!response.ok) return null;
+  return response.json();
+}
+
+async function writeCooldownBypass(value) {
+  const response = await fetch(cooldownBypassUrl(), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(value),
+  });
+  if (!response.ok) throw new Error('Weather cooldown bypass write failed with HTTP ' + response.status);
+  return value;
+}
+
+function describeForecastChange(previous, next) {
+  const previousByDate = new Map((previous && Array.isArray(previous.forecast) ? previous.forecast : []).map((day) => [day.date, day]));
+  const forecastChanges = [];
+  let temperatureDeltaSum = 0;
+  let temperatureCompared = 0;
+
+  for (const day of next.forecast) {
+    const before = previousByDate.get(day.date);
+    if (!before) {
+      forecastChanges.push({ date: day.date, dayOffset: day.dayOffset, type: 'new', condition: day.condition, temperatureC: day.temperatureC });
+      continue;
+    }
+    const temperatureDeltaC = Math.round((day.temperatureC - before.temperatureC) * 10) / 10;
+    if (temperatureDeltaC) {
+      temperatureDeltaSum += temperatureDeltaC;
+      temperatureCompared += 1;
+    }
+    if (before.condition !== day.condition || temperatureDeltaC) {
+      forecastChanges.push({
+        date: day.date,
+        dayOffset: day.dayOffset,
+        type: 'changed',
+        condition: before.condition === day.condition ? day.condition : `${before.condition} → ${day.condition}`,
+        previousTemperatureC: before.temperatureC,
+        temperatureC: day.temperatureC,
+        temperatureDeltaC,
+      });
+    }
+  }
+
+  const nextAlerts = new Map(next.alerts.map((alert) => [`${alert.event}:${alert.date}`, alert]));
+  const previousAlerts = new Map((previous && Array.isArray(previous.alerts) ? previous.alerts : []).map((alert) => [`${alert.event}:${alert.date}`, alert]));
+  const alertsAdded = [...nextAlerts.keys()].filter((key) => !previousAlerts.has(key)).map((key) => nextAlerts.get(key));
+  const alertsRemoved = [...previousAlerts.keys()].filter((key) => !nextAlerts.has(key)).map((key) => previousAlerts.get(key));
+
+  const previousHourly = new Map((previous && Array.isArray(previous.hourlyForecast) ? previous.hourlyForecast : []).map((point) => [point.timestamp, point]));
+  let hourlyConditionChanges = 0;
+  let hourlyMaxTemperatureDeltaC = 0;
+  for (const point of next.hourlyForecast) {
+    const before = previousHourly.get(point.timestamp);
+    if (!before) continue;
+    if (before.condition !== point.condition) hourlyConditionChanges += 1;
+    hourlyMaxTemperatureDeltaC = Math.max(hourlyMaxTemperatureDeltaC, Math.abs(point.temperatureC - before.temperatureC));
+  }
+
+  const averageTemperatureDeltaC = temperatureCompared
+    ? Math.round((temperatureDeltaSum / temperatureCompared) * 10) / 10
+    : 0;
+  const changed = forecastChanges.length > 0 || alertsAdded.length > 0 || alertsRemoved.length > 0 || hourlyConditionChanges > 0;
+
+  return {
+    changed,
+    summary: changed
+      ? `${forecastChanges.length} daily change(s), avg temp shift ${averageTemperatureDeltaC > 0 ? '+' : ''}${averageTemperatureDeltaC}°C, ${hourlyConditionChanges} hourly condition change(s)`
+      : 'No changes since the previous forecast',
+    averageTemperatureDeltaC,
+    forecastChanges,
+    alertsAdded,
+    alertsRemoved,
+    hourly: { conditionChanges: hourlyConditionChanges, maxTemperatureDeltaC: Math.round(hourlyMaxTemperatureDeltaC * 10) / 10 },
+  };
+}
+
 async function readWeatherForecast(nationId) {
   const response = await fetch(weatherForecastUrl(nationId));
   if (!response.ok) throw new Error(`Weather forecast read failed with HTTP ${response.status}`);
@@ -78,15 +163,25 @@ async function writeWeatherForecast(nationId, weather) {
 async function weatherForNation(nation, now = Date.now()) {
   const generated = getNationWeather(nation, now);
   const snapshot = await readWeatherForecast(nation.id);
-  if (!snapshot || snapshot.version !== WEATHER_SNAPSHOT_VERSION || Date.parse(snapshot.validUntil) <= now) return generated;
-  return {
-    ...generated,
-    forecastGeneratedAt: snapshot.generatedAt,
-    forecastValidUntil: snapshot.validUntil,
-    forecast: snapshot.forecast,
-    hourlyForecast: snapshot.hourlyForecast,
-    alerts: snapshot.alerts,
-  };
+  const snapshotUsable = snapshot && snapshot.version === WEATHER_SNAPSHOT_VERSION && Date.parse(snapshot.validUntil) > now;
+  if (snapshotUsable) {
+    // A one-time cooldown bypass ignores the cached snapshot once, serving a
+    // freshly generated forecast, then the bypass is consumed.
+    const bypass = await readCooldownBypass();
+    if (bypass && bypass.active) {
+      await writeCooldownBypass(null);
+      return { ...generated, cooldownBypassed: true };
+    }
+    return {
+      ...generated,
+      forecastGeneratedAt: snapshot.generatedAt,
+      forecastValidUntil: snapshot.validUntil,
+      forecast: snapshot.forecast,
+      hourlyForecast: snapshot.hourlyForecast,
+      alerts: snapshot.alerts,
+    };
+  }
+  return generated;
 }
 
 async function readCounter() {
@@ -422,6 +517,33 @@ module.exports = async function handler(req, res) {
     return;
   }
 
+  if (url.pathname === '/api/leaderboard/weather/cooldown') {
+    if (req.method === 'POST') {
+      try {
+        const bypass = await writeCooldownBypass({ active: true, createdAt: new Date().toISOString() });
+        sendJson(res, 200, {
+          cooldownBypassArmed: true,
+          note: 'The next weather read will ignore the forecast cooldown once, then this bypass is consumed.',
+          bypass,
+        });
+      } catch (error) {
+        sendJson(res, 502, { error: error.message || 'Cooldown bypass unavailable' });
+      }
+      return;
+    }
+    if (req.method === 'GET') {
+      try {
+        const bypass = await readCooldownBypass();
+        sendJson(res, 200, { cooldownBypassArmed: Boolean(bypass && bypass.active), bypass });
+      } catch (error) {
+        sendJson(res, 502, { error: error.message || 'Cooldown bypass unavailable' });
+      }
+      return;
+    }
+    sendJson(res, 405, { error: 'Method not allowed' });
+    return;
+  }
+
   if (url.pathname === '/api/leaderboard/weather') {
     if (req.method !== 'GET') {
       sendJson(res, 405, { error: 'Method not allowed' });
@@ -433,13 +555,26 @@ module.exports = async function handler(req, res) {
         const state = await readState();
         const refreshedAt = Date.now();
         const nations = Object.values(state.nations);
-        await Promise.all(nations.map(async (nation) => {
+        const results = await Promise.all(nations.map(async (nation) => {
+          let previous = null;
+          try {
+            previous = await readWeatherForecast(nation.id);
+          } catch (previousError) {
+            previous = null;
+          }
           const weather = getNationWeather(nation, refreshedAt);
           await writeWeatherForecast(nation.id, weather);
+          return {
+            nationId: nation.id,
+            nationName: nation.name,
+            previousGeneratedAt: previous ? previous.generatedAt : null,
+            ...describeForecastChange(previous, weather),
+          };
         }));
         sendJson(res, 200, {
           refreshed: nations.length,
           refreshedAt: new Date(refreshedAt).toISOString(),
+          nations: results,
         });
         return;
       }
