@@ -38,8 +38,9 @@
       .section-head { display:flex; justify-content:space-between; align-items:baseline; gap:12px; margin:30px 0 12px; }
       h2 { margin:0; font-size:20px; }
       .forecast-note { color:var(--muted); font-size:11px; }
-      .hourly-chart { position:relative; height:280px; border:1px solid var(--line); background:rgba(16,35,44,.78); }
-      #temperature-chart { display:block; width:100%; height:100%; touch-action:pan-y; }
+      .hourly-chart { position:relative; height:280px; border:1px solid var(--line); background:rgba(16,35,44,.78); overflow-x:auto; overflow-y:hidden; }
+      .hourly-chart-inner { position:relative; height:100%; min-width:100%; }
+      #temperature-chart { display:block; height:100%; touch-action:pan-y; }
       .chart-tooltip { position:absolute; z-index:2; display:none; max-width:260px; padding:8px 10px; border:1px solid var(--line); border-radius:5px; background:#08141b; color:var(--ink); font-size:11px; line-height:1.5; pointer-events:none; white-space:nowrap; }
       .chart-summary { color:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; }
       .forecast { display:grid; grid-template-columns:repeat(9,minmax(102px,1fr)); gap:8px; overflow-x:auto; padding-bottom:8px; }
@@ -89,8 +90,10 @@
       <section>
         <div class="section-head"><h2>Hourly temperature</h2><span id="hourly-summary" class="chart-summary"></span></div>
         <div id="hourly-chart-wrap" class="hourly-chart">
-          <canvas id="temperature-chart" aria-label="Nine-day hourly temperature forecast in UTC"></canvas>
-          <div id="chart-tooltip" class="chart-tooltip" role="status"></div>
+          <div id="hourly-chart-inner" class="hourly-chart-inner">
+            <canvas id="temperature-chart" aria-label="Nine-day hourly temperature forecast in UTC"></canvas>
+            <div id="chart-tooltip" class="chart-tooltip" role="status"></div>
+          </div>
         </div>
       </section>
 
@@ -208,16 +211,26 @@
 
       function drawTemperatureChart(points) {
         const canvas = document.getElementById('temperature-chart');
+        const inner = document.getElementById('hourly-chart-inner');
         const context = canvas.getContext('2d');
-        const bounds = canvas.getBoundingClientRect();
-        if (!context || bounds.width <= 0 || !points.length) return;
+        if (!context || !points.length) return;
 
+        // HKO-style hourly strip: every hour gets a fixed-width column, and the
+        // strip scrolls horizontally instead of squeezing labels together.
+        const hourColumn = 14; // px per hourly point
+        const minLeftPad = 42;
+        const cssWidth = Math.max(inner.clientWidth || 0, minLeftPad + 16 + points.length * hourColumn);
+        canvas.style.width = `${cssWidth}px`;
+        inner.style.width = `${cssWidth}px`;
+
+        const bounds = canvas.getBoundingClientRect();
+        if (bounds.width <= 0) return;
         const ratio = window.devicePixelRatio || 1;
         canvas.width = Math.round(bounds.width * ratio);
         canvas.height = Math.round(bounds.height * ratio);
         context.setTransform(ratio, 0, 0, ratio, 0, 0);
 
-        const width = bounds.width;
+        const width = cssWidth;
         const height = bounds.height;
         // Layout mirrors HKO's hourly forecast strip: weather icons in a row on
         // top, the temperature curve beneath, and hour/day labels at the bottom.
@@ -273,7 +286,7 @@
 
         // Row of official HKO weather icons above the curve, one per hour
         // column (spaced out when columns would overlap).
-        const iconStep = Math.max(1, Math.ceil(iconSize / (plotWidth / points.length)));
+        const iconStep = 1; // one icon per hour column; the strip scrolls
         points.forEach((point, index) => {
           if (index % iconStep !== 0) return;
           const image = iconImageCache[point.iconCode]
@@ -326,7 +339,9 @@
         const wrap = document.getElementById('hourly-chart-wrap');
         const bounds = canvas.getBoundingClientRect();
         const localX = Math.max(0, Math.min(bounds.width, event.clientX - bounds.left));
-        const index = Math.round((localX / bounds.width) * (hourlyPoints.length - 1));
+        const plotLeft = 42;
+        const plotWidth = bounds.width - plotLeft - 16;
+        const index = Math.max(0, Math.min(hourlyPoints.length - 1, Math.round(((localX - plotLeft) / plotWidth) * (hourlyPoints.length - 1))));
         const point = hourlyPoints[index];
         const tooltip = document.getElementById('chart-tooltip');
         const time = new Date(point.timestamp).toLocaleString(undefined, { weekday:'short', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit', timeZone:'UTC', timeZoneName:'short' });
