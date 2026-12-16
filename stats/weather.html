@@ -114,7 +114,7 @@
 
       function fallbackIconUrl(condition, rainIntensity, period) {
         const rainCodes = { light:62, moderate:63, heavy:64 };
-        const conditionCodes = { sunny:period === 'night' ? 51 : 50, cloudy:period === 'night' ? 61 : 60, snow:83, thunderstorm:65, blizzard:83, heatwave:80 };
+        const conditionCodes = { sunny:period === 'night' ? 51 : 50, partlyCloudy:51, cloudy:period === 'night' ? 76 : 60, snow:83, thunderstorm:65, blizzard:83, heatwave:90 };
         const code = condition === 'rain' ? rainCodes[rainIntensity] || 62 : conditionCodes[condition] || 60;
         return `https://www.hko.gov.hk/images/HKOWxIconOutline/pic${code}.png`;
       }
@@ -199,6 +199,13 @@
         statusEl.textContent = `Updated ${new Date(weather.generatedAt).toLocaleTimeString()}`;
       }
 
+      let iconImageCache = {};
+      function createIconImage(iconCode) {
+        const image = new Image();
+        image.src = `https://www.hko.gov.hk/images/HKOWxIconOutline/pic${iconCode}.png`;
+        return image;
+      }
+
       function drawTemperatureChart(points) {
         const canvas = document.getElementById('temperature-chart');
         const context = canvas.getContext('2d');
@@ -212,7 +219,10 @@
 
         const width = bounds.width;
         const height = bounds.height;
-        const pad = { top:22, right:16, bottom:34, left:42 };
+        // Layout mirrors HKO's hourly forecast strip: weather icons in a row on
+        // top, the temperature curve beneath, and hour/day labels at the bottom.
+        const iconSize = 26;
+        const pad = { top:iconSize + 16, right:16, bottom:34, left:42 };
         const plotWidth = width - pad.left - pad.right;
         const plotHeight = height - pad.top - pad.bottom;
         const temperatures = points.map((point) => Number(point.temperatureC));
@@ -244,13 +254,36 @@
           context.setLineDash([3, 5]);
           context.strokeStyle = 'rgba(163,184,197,.2)';
           context.beginPath();
-          context.moveTo(x, pad.top);
+          context.moveTo(x, pad.top - 8);
           context.lineTo(x, height - pad.bottom);
           context.stroke();
           context.setLineDash([]);
           context.fillStyle = '#a3b8c5';
           context.textAlign = 'center';
           context.fillText(new Date(point.timestamp).toLocaleDateString(undefined, { weekday:'short', day:'numeric', timeZone:'UTC' }), x, height - 14);
+        });
+
+        // Hour labels every 3 hours, HKO-style (e.g. "3 PM" / "03").
+        context.fillStyle = '#a3b8c5';
+        context.textAlign = 'center';
+        points.forEach((point, index) => {
+          if (point.hourUTC % 3 !== 0 || index === points.length - 1) return;
+          context.fillText(`${String(point.hourUTC).padStart(2, '0')}:00`, xAt(index), height - pad.bottom + 12);
+        });
+
+        // Row of official HKO weather icons above the curve, one per hour
+        // column (spaced out when columns would overlap).
+        const iconStep = Math.max(1, Math.ceil(iconSize / (plotWidth / points.length)));
+        points.forEach((point, index) => {
+          if (index % iconStep !== 0) return;
+          const image = iconImageCache[point.iconCode]
+            || (iconImageCache[point.iconCode] = createIconImage(point.iconCode));
+          const x = xAt(index) - iconSize / 2;
+          if (image.complete && image.naturalWidth > 0) {
+            context.drawImage(image, x, 6, iconSize, iconSize);
+          } else {
+            image.addEventListener('load', () => drawTemperatureChart(hourlyPoints), { once:true });
+          }
         });
 
         const gradient = context.createLinearGradient(0, pad.top, 0, height - pad.bottom);

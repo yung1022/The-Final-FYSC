@@ -252,8 +252,10 @@ def weather_for_day(nation, day_start, day_offset):
         condition = "thunderstorm"
     elif roll < blizzard + thunder + moisture:
         condition = "rain"
-    elif humidity > 68 or rng.random() < 0.55:
+    elif humidity > 72:
         condition = "cloudy"
+    elif humidity > 55 or rng.random() < 0.45:
+        condition = "partlyCloudy"
     else:
         condition = "sunny"
 
@@ -270,7 +272,7 @@ def weather_for_day(nation, day_start, day_offset):
     if condition == "blizzard":
         base_temperature = min(base_temperature, -2 - rng.random() * 3)
 
-    labels = {"sunny": "Sunny", "cloudy": "Cloudy", "rain": "Rain", "thunderstorm": "Thunderstorm", "blizzard": "Blizzard", "heatwave": "Heatwave"}
+    labels = {"sunny": "Sunny", "partlyCloudy": "Sunny Periods", "cloudy": "Cloudy", "rain": "Rain", "thunderstorm": "Thunderstorms", "blizzard": "Blizzard", "heatwave": "Hot"}
     rain_chance = round(max(0, min(95, moisture * 100)))
     profile = {
         "condition": condition,
@@ -319,40 +321,45 @@ def blend_across_days(daily_profiles, day_start, timestamp, selector):
     return selector(daily_profiles[day_index][1]) * (1 - t) + selector(daily_profiles[other_index][1]) * t
 
 
-def hourly_conditions_for_day(nation_id, hourly):
-    """Deterministic per-hour condition sequence for one day. Weather evolves
-    hour by hour (rain can build and clear) but is fully derived from seeds,
-    so it never flickers between calls and stays stable once issued."""
+def hourly_conditions_for_day(nation_id, hourly, daily_condition):
+    """Deterministic per-hour condition sequence for one day. The day evolves as
+    a small number of multi-hour weather "periods" anchored to the daily
+    profile condition, so the hourly forecast reads consistently (like HKO's
+    own hourly outlook: sunny / sunny periods / cloudy / rain bands) instead
+    of flickering hour to hour."""
     seed = int.from_bytes(hashlib.sha256(f"{nation_id}|hourly:{hourly['date']}".encode()).digest()[:8], "big")
     rng = random.Random(seed)
+    wet = daily_condition in ("rain", "thunderstorm", "blizzard", "heatwave")
+
+    # Cloud cover eases from dawn to a mid-afternoon peak, then falls again:
+    # mornings tend brightest, which matches how HKO phrases its forecasts.
+    def cloudiness_at(hour):
+        return 0.35 + (hourly["humidity"] / 100) * 0.45 + math.cos(((hour - 15) / 24) * math.pi * 2) * 0.22
+
     conditions = []
-    previous = None
+    current = None
+    remaining = 0
 
     for hour in range(24):
-        temperature = hourly["baseTemperature"] + math.cos(((hour - 15) / 24) * math.pi * 2) * 3.2
-        weights = {
-            "blizzard": max(0, min(0.12, ((8 - temperature) / 14) * (hourly["windKph"] / 65) * hourly["moisture"] * 1.6)) if temperature < 8 else 0,
-            "thunderstorm": max(0, min(0.3, ((temperature - 10) / 20) * (hourly["humidity"] / 100) * hourly["moisture"] * 1.6)) if temperature > 10 else 0,
-            "rain": max(0.02, min(0.88, hourly["moisture"])),
-            "cloudy": max(0.2, min(0.5, 0.2 + (hourly["humidity"] / 100) * 0.3)),
-            "sunny": 0.35,
-            "heatwave": 10 if hourly["heatwaveActive"] else 0,
-        }
-        # Persistence: weather systems last several hours instead of flickering.
-        if previous and previous != "heatwave":
-            weights[previous] *= 2.2
+        if remaining <= 0:
+            # Choose the next period's base condition from the daily state.
+            cloudiness = max(0.0, min(1.0, cloudiness_at(hour) + (rng.random() - 0.5) * 0.3))
+            if wet:
+                # Rain days alternate rain bands with cloudy/sunny-period breaks.
+                break_roll = rng.random()
+                current = "partlyCloudy" if break_roll < 0.35 else "cloudy" if break_roll < 0.7 else daily_condition
+            else:
+                current = "sunny" if cloudiness < 0.4 else "partlyCloudy" if cloudiness < 0.62 else "cloudy"
+            # Periods last 2-5 hours (longer overnight when air is stable).
+            night_hour = hour < 6 or hour >= 20
+            remaining = 2 + int(rng.random() * 3) + (1 if night_hour else 0)
 
-        roll = rng.random() * sum(weights.values())
-        condition = "sunny"
-        for name, weight in weights.items():
-            if roll < weight:
-                condition = name
-                break
-            roll -= weight
-        conditions.append(condition)
-        previous = condition
+        conditions.append(current)
+        remaining -= 1
 
-    return conditions
+    # Dry day types never show wet hourly conditions, so e.g. a "Sunny" day
+    # stays within sunny / sunny periods / cloudy hour by hour.
+    return [condition if wet or condition in ("sunny", "partlyCloudy", "cloudy") else "cloudy" for condition in conditions]
 
 
 def rain_intensity_for_hour(nation_id, hourly, hour):
@@ -371,7 +378,7 @@ def weather_at_hour(daily, timestamp):
     if daily["condition"] == "rain":
         icon_code = {"light": 62, "moderate": 63, "heavy": 64}[daily["rainIntensity"]]
     else:
-        icon_code = {"sunny": 51 if is_night else 50, "cloudy": 61 if is_night else 60, "thunderstorm": 65, "blizzard": 83, "heatwave": 80}.get(daily["condition"], 60)
+        icon_code = {"sunny": 51 if is_night else 50, "partlyCloudy": 51, "cloudy": 76 if is_night else 60, "thunderstorm": 65, "blizzard": 83, "heatwave": 90}.get(daily["condition"], 60)
     return {
         **public_daily,
         "iconCode": icon_code,
@@ -395,7 +402,7 @@ def nation_weather(nation, now=None):
     for day_offset in range(10):
         profile, hourly = weather_for_day(nation, day_start + day_offset * 86400, day_offset)
         daily_profiles.append((profile, hourly))
-        hourly_conditions_by_day.append(hourly_conditions_for_day(nation_id, hourly))
+        hourly_conditions_by_day.append(hourly_conditions_for_day(nation_id, hourly, profile["condition"]))
         if day_offset >= 9:
             continue
         forecast.append(weather_at_hour(profile, day_start + day_offset * 86400 + 15 * 3600))
@@ -435,10 +442,10 @@ def nation_weather(nation, now=None):
         if condition == "rain":
             icon_code = {"light": 62, "moderate": 63, "heavy": 64}[rain_intensity]
         else:
-            icon_code = {"sunny": 51 if is_night else 50, "cloudy": 61 if is_night else 60, "thunderstorm": 65, "blizzard": 83, "heatwave": 80}.get(condition, 60)
+            icon_code = {"sunny": 51 if is_night else 50, "partlyCloudy": 51, "cloudy": 76 if is_night else 60, "thunderstorm": 65, "blizzard": 83, "heatwave": 90}.get(condition, 60)
         label = f"{rain_intensity.title()} rain" if rain_intensity else {
-            "sunny": "Sunny", "cloudy": "Cloudy", "rain": "Rain",
-            "thunderstorm": "Thunderstorm", "blizzard": "Blizzard", "heatwave": "Heatwave",
+            "sunny": "Sunny", "partlyCloudy": "Sunny Periods", "cloudy": "Cloudy", "rain": "Rain",
+            "thunderstorm": "Thunderstorms", "blizzard": "Blizzard", "heatwave": "Hot",
         }[condition]
 
         hourly_forecast.append({
