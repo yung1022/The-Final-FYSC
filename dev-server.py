@@ -548,6 +548,9 @@ def nation_weather(nation, now=None):
             "confidencePct": round(max(25, min(42, profile["confidencePct"]))),
         })
     payload["extendedOutlook"] = extended_outlook
+    payload["temperatureProbability"] = temperature_probability([
+        *payload["forecast"], *extended_outlook,
+    ])
     # Per-day rain probability for the colored probability graph, covering
     # the full 14-day horizon (9 daily + 5 extended).
     payload["rainProbability"] = [
@@ -564,6 +567,42 @@ LABEL_MAP = {
     "sunny": "Sunny", "partlyCloudy": "Sunny Periods", "cloudy": "Cloudy", "rain": "Rain",
     "thunderstorm": "Thunderstorms", "blizzard": "Blizzard", "heatwave": "Hot",
 }
+
+
+def probability_distribution(mean_c, spread_c):
+    """Gaussian probability distribution across 1°C temperature bins, centred
+    on the day's mean with the given spread (wider = less certain, later
+    days)."""
+    bins = []
+    for temp in range(round(mean_c - 9), round(mean_c + 9) + 1):
+        weight = math.exp(-((temp - mean_c) ** 2) / (2 * spread_c * spread_c))
+        bins.append({"tempC": temp, "weight": weight})
+    total = sum(bin["weight"] for bin in bins)
+    return [{"tempC": bin["tempC"], "probabilityPct": round(bin["weight"] / total * 1000) / 10} for bin in bins]
+
+
+def temperature_probability(daily_days):
+    """HKO Extended Outlook style: per-day probability forecasts of maximum
+    and minimum temperature over the 14-day horizon — climatological mean,
+    85th and 15th percentiles, and the full distribution across 1°C bins for
+    the colour-coded contour chart."""
+    def build(kind):
+        rows = []
+        for day in daily_days:
+            shift = 1 if kind == "maximum" else -3
+            mean = day["temperatureC"] + shift
+            # Uncertainty grows with lead time: ±1.5°C near-term to ±5°C at day 14.
+            spread = 1.5 + day["dayOffset"] * 0.28
+            rows.append({
+                "date": day["date"],
+                "dayOffset": day["dayOffset"],
+                "meanC": round(mean * 10) / 10,
+                "percentile85C": round((mean + spread) * 10) / 10,
+                "percentile15C": round((mean - spread) * 10) / 10,
+                "distribution": probability_distribution(mean, spread),
+            })
+        return rows
+    return {"maximum": build("maximum"), "minimum": build("minimum")}
 
 
 def weather_summary(weather):
