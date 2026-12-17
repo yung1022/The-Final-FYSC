@@ -77,9 +77,9 @@ module.exports = async function handler(req, res) {
     };
 
     const cookies = [
-      clearCookie('discord_oauth_state'),
-      clearRedirectCookie(),
-      setSessionCookie(session),
+      clearCookie('discord_oauth_state', req),
+      clearRedirectCookie(req),
+      setSessionCookie(session, req.env?.DISCORD_SESSION_SECRET, req),
     ];
 
     if (redirectTarget === 'market') {

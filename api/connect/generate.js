@@ -1,11 +1,11 @@
 const { requireDiscordSession, makeConnectId, formatConnectId, normalizeConnectId } = require('../lib/discord-auth');
 
-const FIREBASE_URL = process.env.FIREBASE_DB_URL?.replace(/\/$/, '');
 const CONNECT_TTL_MS = 10 * 60 * 1000;
 
 function firebaseUrl(path = '') {
+  const FIREBASE_URL = process.env.FIREBASE_DB_URL?.replace(/\/$/, '');
   if (!FIREBASE_URL) {
-    throw new Error('FIREBASE_DB_URL is not configured in Vercel');
+    throw new Error('FIREBASE_DB_URL is not configured');
   }
 
   const cleanPath = String(path || '').replace(/^\/+/, '');

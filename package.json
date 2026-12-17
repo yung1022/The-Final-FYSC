@@ -4,6 +4,9 @@
   "private": true,
   "main": "api/leaderboard.js",
   "scripts": {
-    "start": "node api/leaderboard.js"
+    "start": "node api/leaderboard.js",
+    "worker:dev": "npm --prefix worker run dev",
+    "worker:deploy": "npm --prefix worker run deploy",
+    "worker:types": "npm --prefix worker run typecheck"
   }
 }

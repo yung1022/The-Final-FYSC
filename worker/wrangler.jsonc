@@ -1,5 +1,14 @@
 {
+  "$schema": "../node_modules/wrangler/config-schema.json",
   "name": "the-final-fysc-api",
   "main": "index.js",
-  "compatibility_date": "2026-12-17"
+  "workers_dev": true,
+  "compatibility_date": "2026-12-17",
+  "compatibility_flags": ["nodejs_compat", "nodejs_compat_populate_process_env"],
+  "vars": {
+    "CORS_ORIGINS": "https://the-final-fysc.vercel.app,https://the-final-fysc-git-main.vercel.app"
+  },
+  "triggers": {
+    "crons": ["0 */6 *"]
+  }
 }

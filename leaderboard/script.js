@@ -1,12 +1,6 @@
-// An explicit override always wins (e.g. window.LEADERBOARD_API_URL in the HTML).
-// Otherwise fetch the API from the same origin the page was served from -- so
-// hosting the folder (leaderboard/host.js) needs no configuration. Opened as a
-// bare file:// page, fall back to the usual local API port.
-const DEFAULT_API_URL =
-  window.LEADERBOARD_API_URL ||
-  (location.protocol === 'file:'
-    ? 'http://localhost:3000/api/leaderboard/top50'
-    : '/api/leaderboard/top50');
+// Vercel serves the frontend while the Worker owns all API endpoints.
+const DEFAULT_API_URL = window.LEADERBOARD_API_URL
+  || (window.FYSC_API_URL ? window.FYSC_API_URL('/api/leaderboard/top50') : '/api/leaderboard/top50');
 
 const offlineGrowth = window.OfflineGrowth;
 const battleBoard = window.BattleBoard;
@@ -590,7 +584,7 @@ function showError(msg){
 }
 
 async function fetchLeaderboardData(){
-  const res = await fetch(DEFAULT_API_URL, { cache: 'no-store' });
+  const res = await fetch(DEFAULT_API_URL, { cache: 'no-store', credentials: 'include' });
   if (!res.ok) {
     throw new Error(`API returned HTTP ${res.status}`);
   }

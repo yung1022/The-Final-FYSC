@@ -1,0 +1,13 @@
+{
+  "name": "the-final-fysc-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "wrangler types worker-configuration.d.ts"
+  },
+  "devDependencies": {
+    "wrangler": "^4.172.1"
+  }
+}

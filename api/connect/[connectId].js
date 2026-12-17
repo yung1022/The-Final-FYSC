@@ -1,11 +1,10 @@
 const { normalizeConnectId } = require('../lib/discord-auth');
 const { ensureDefaultMembership } = require('../../lib/nationality-store');
 
-const FIREBASE_URL = process.env.FIREBASE_DB_URL?.replace(/\/$/, '');
-
 function firebaseUrl(path = '') {
+  const FIREBASE_URL = process.env.FIREBASE_DB_URL?.replace(/\/$/, '');
   if (!FIREBASE_URL) {
-    throw new Error('FIREBASE_DB_URL is not configured in Vercel');
+    throw new Error('FIREBASE_DB_URL is not configured');
   }
 
   const cleanPath = String(path || '').replace(/^\/+/, '');

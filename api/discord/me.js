@@ -1,9 +1,8 @@
 const { getSessionFromRequest } = require('../lib/discord-auth');
 const { displayedSubscribers, offlineGrowthAt } = require('../../lib/offline-growth');
 
-const FIREBASE_URL = process.env.FIREBASE_DB_URL?.replace(/\/$/, '');
-
 function firebaseUrl(path = '') {
+  const FIREBASE_URL = process.env.FIREBASE_DB_URL?.replace(/\/$/, '');
   if (!FIREBASE_URL) {
     return null;
   }

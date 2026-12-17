@@ -11,18 +11,15 @@ const {
   readState,
 } = require('../lib/nationality-store');
 
-const FIREBASE_URL = process.env.FIREBASE_DB_URL?.replace(/\/$/, '');
 const FIREBASE_PATH = 'leaderboard';
 const COUNTER_PATH = 'counter';
 const TOP_LIMIT = 50;
 const WEATHER_SNAPSHOT_VERSION = 10;
 
 function databaseUrl(path) {
-  if (!FIREBASE_URL) {
-    throw new Error('FIREBASE_DB_URL is not configured in Vercel');
-  }
-
-  return `${FIREBASE_URL}/${path}.json`;
+  const base = process.env.FIREBASE_DB_URL?.replace(/\/$/, '');
+  if (!base) throw new Error('FIREBASE_DB_URL is not configured');
+  return `${base}/${path}.json`;
 }
 
 /**
@@ -286,6 +283,7 @@ async function addEntry(entry) {
 }
 
 function readBody(req) {
+  if (req.body && typeof req.body === 'object') return Promise.resolve(req.body);
   return new Promise((resolve, reject) => {
     const chunks = [];
 
@@ -583,7 +581,7 @@ async function handleNationality(req, res) {
 
 module.exports = async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
   res.setHeader('Content-Type', 'application/json');
 
@@ -762,7 +760,7 @@ module.exports = async function handler(req, res) {
 
   if (req.method === 'POST' || req.method === 'PUT') {
     try {
-      const body = req.body && typeof req.body === 'object' ? req.body : await readBody(req);
+      const body = await readBody(req);
       const userId = pathUserId || body.userId;
       const updating = req.method === 'PUT' && Boolean(pathUserId);
 

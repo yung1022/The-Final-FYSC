@@ -1,6 +1,11 @@
 const crypto = require('crypto');
 
-const isHttpsLike = () => Boolean(process.env.VERCEL || process.env.NODE_ENV === 'production');
+const isHttpsLike = (req) => Boolean(
+  req?.headers?.['x-forwarded-proto'] === 'https' ||
+  process.env.VERCEL ||
+  process.env.CF_PAGES ||
+  process.env.NODE_ENV === 'production'
+);
 
 function base64UrlEncode(value) {
   return Buffer.from(value).toString('base64url');
@@ -18,19 +23,24 @@ function signValue(value) {
   return crypto.createHmac('sha256', getSessionSecret()).update(value).digest('hex');
 }
 
+function signValueWithSecret(value, secret) {
+  return crypto.createHmac('sha256', secret || getSessionSecret()).update(value).digest('hex');
+}
+
 function serializeSession(session) {
   const payload = base64UrlEncode(JSON.stringify(session));
   const signature = signValue(payload);
   return `${payload}.${signature}`;
 }
 
-function deserializeSession(rawValue) {
+function deserializeSession(rawValue, secret) {
   if (!rawValue) return null;
 
   try {
     const [payload, signature] = String(rawValue).split('.');
     if (!payload || !signature) return null;
-    if (signature !== signValue(payload)) return null;
+    const expected = signValueWithSecret(payload, secret);
+    if (signature.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) return null;
 
     const decoded = base64UrlDecode(payload);
     const parsed = JSON.parse(decoded);
@@ -77,14 +87,12 @@ function setCookie(name, value, options = {}) {
   return parts.join('; ');
 }
 
-function clearCookie(name) {
-  return setCookie(name, '', { maxAge: 0, secure: isHttpsLike() });
-}
+
 
 function getSessionFromRequest(req) {
   const cookies = parseCookies(req.headers.cookie || '');
   const raw = cookies.discord_session;
-  return deserializeSession(raw);
+  return deserializeSession(raw, req.env?.DISCORD_SESSION_SECRET);
 }
 
 function requireDiscordSession(req) {
@@ -98,17 +106,30 @@ function requireDiscordSession(req) {
   return session;
 }
 
-function setSessionCookie(session) {
-  const value = serializeSession(session);
-  return setCookie('discord_session', value, { secure: isHttpsLike() });
+function setSessionCookie(session, secret, req) {
+  const payload = base64UrlEncode(JSON.stringify(session));
+  const value = `${payload}.${signValueWithSecret(payload, secret)}`;
+  const secure = isHttpsLike(req);
+  return setCookie('discord_session', value, { secure });
 }
 
-function setStateCookie(value) {
-  return setCookie('discord_oauth_state', value, { secure: isHttpsLike() });
+function setStateCookieForRequest(value, req) {
+  return setCookie('discord_oauth_state', value, { secure: isHttpsLike(req) });
 }
 
-function setRedirectCookie(value) {
-  return setCookie('discord_oauth_redirect', String(value || 'connect'), { secure: isHttpsLike(), maxAge: 60 * 5 });
+function setRedirectCookieForRequest(value, req) {
+  return setCookie('discord_oauth_redirect', String(value || 'connect'), {
+    secure: isHttpsLike(req),
+    maxAge: 60 * 5,
+  });
+}
+
+function setStateCookie(value, req) {
+  return req ? setStateCookieForRequest(value, req) : setCookie('discord_oauth_state', value, { secure: isHttpsLike() });
+}
+
+function setRedirectCookie(value, req) {
+  return req ? setRedirectCookieForRequest(value, req) : setCookie('discord_oauth_redirect', String(value || 'connect'), { secure: isHttpsLike(), maxAge: 60 * 5 });
 }
 
 function getStateFromRequest(req) {
@@ -121,8 +142,12 @@ function getRedirectFromRequest(req) {
   return cookies.discord_oauth_redirect || null;
 }
 
-function clearRedirectCookie() {
-  return clearCookie('discord_oauth_redirect');
+function clearRedirectCookie(req) {
+  return clearCookie('discord_oauth_redirect', req);
+}
+
+function clearCookie(name, req) {
+  return setCookie(name, '', { maxAge: 0, secure: req ? isHttpsLike(req) : isHttpsLike() });
 }
 
 function makeConnectId() {

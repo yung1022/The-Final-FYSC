@@ -30,7 +30,9 @@ module.exports = async function handler(req, res) {
     return;
   }
 
-  const state = crypto.randomUUID();
+  const state = typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : require('crypto').randomBytes(16).toString('hex');
   const params = new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
@@ -39,8 +41,8 @@ module.exports = async function handler(req, res) {
     state,
   });
 
-  const redirectCookie = setRedirectCookie(authRedirect);
-  const stateCookie = setStateCookie(state);
+  const redirectCookie = setRedirectCookie(authRedirect, req);
+  const stateCookie = setStateCookie(state, req);
 
   res.writeHead(302, {
     Location: `https://discord.com/api/oauth2/authorize?${params.toString()}`,
