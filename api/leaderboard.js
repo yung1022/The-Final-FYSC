@@ -325,6 +325,55 @@ function getNationForOwner(state, ownerId) {
   return Object.values(state.nations).find((nation) => nation?.ownerId === ownerId) || null;
 }
 
+// Adjust the freshly generated forecast by a small seeded amount so each
+// refresh produces a slightly different outlook than the previous cycle:
+// temperatures shift ±0.8°C, and roughly a third of days drift one
+// condition step. Deterministic per (nation, cycle) so replaying is stable.
+function perturbForecast(weather, seed) {
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619) >>> 0;
+  }
+  let state = hash >>> 0 || 1;
+  const next = () => {
+    state ^= state << 13; state ^= state >>> 17; state ^= state << 5;
+    return (state >>> 0) / 4294967296;
+  };
+  const ladder = ['sunny', 'partlyCloudy', 'cloudy', 'rain'];
+  for (const day of weather.forecast || []) {
+    day.temperatureC += Math.round((next() - 0.5) * 1.6 * 10) / 10;
+    if (next() < 0.33 && ['sunny', 'partlyCloudy', 'cloudy'].includes(day.condition)) {
+      const drift = next() < 0.5 ? -1 : 1;
+      const index = clampIndex(ladder.indexOf(day.condition) + drift, 0, ladder.length - 1);
+      const from = day.condition;
+      day.condition = ladder[index];
+      day.label = day.condition === 'rain' ? 'Rain'
+        : { sunny: 'Sunny', partlyCloudy: 'Sunny Periods', cloudy: 'Cloudy' }[day.condition];
+      const isNight = day.period === 'night';
+      day.iconCode = (isNight
+        ? { sunny: 53, partlyCloudy: 54, cloudy: 75, rain: 80 }
+        : { sunny: 50, partlyCloudy: 52, cloudy: 60, rain: 62 })[day.condition];
+      day.iconUrl = `https://www.hko.gov.hk/images/HKOWxIconOutline/pic${day.iconCode}.png`;
+      day.rainChancePct = Math.max(0, Math.min(95, day.rainChancePct + (day.condition === 'rain' ? 15 : -8)));
+      day.perturbedFrom = from;
+    }
+    day.rainChancePct = Math.max(0, Math.min(95, day.rainChancePct + Math.round((next() - 0.5) * 8)));
+  }
+  for (const point of weather.hourlyForecast || []) {
+    point.temperatureC += Math.round((next() - 0.5) * 1.2);
+    point.rainChancePct = Math.max(0, Math.min(95, point.rainChancePct + Math.round((next() - 0.5) * 6)));
+  }
+  const current = weather.current;
+  if (current) {
+    current.temperatureC += Math.round((next() - 0.5) * 1.4);
+  }
+}
+
+function clampIndex(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
 async function handleNationality(req, res) {
   if (req.method === 'GET') {
     const session = getSessionFromRequest(req);
@@ -601,6 +650,11 @@ module.exports = async function handler(req, res) {
             previous = null;
           }
           const weather = getNationWeather(nation, refreshedAt);
+          // Per-refresh perturbation: each new forecast cycle nudges the
+          // deterministic baseline, so consecutive refreshes visibly adjust
+          // temperatures/conditions by a little instead of repeating.
+          const cycle = Math.floor(refreshedAt / (6 * 3600 * 1000));
+          perturbForecast(weather, `${nation.id}|cycle:${cycle}`);
           await writeWeatherForecast(nation.id, weather);
           return {
             nationId: nation.id,

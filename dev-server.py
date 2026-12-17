@@ -149,6 +149,35 @@ def satellite_frame(nation_id, territory, weather, now):
     return frame
 
 
+def perturb_forecast(weather, seed):
+    """Adjust the freshly generated forecast by a small seeded amount so each
+    refresh produces a slightly different outlook than the previous cycle:
+    temperatures shift ±0.8°C, and roughly a third of days drift one
+    condition step. Deterministic per (nation, cycle) so replaying is stable."""
+    seed_bytes = int.from_bytes(hashlib.sha256(seed.encode()).digest()[:8], "big")
+    rng = random.Random(seed_bytes)
+    ladder = ["sunny", "partlyCloudy", "cloudy", "rain"]
+    for day in weather.get("forecast", []):
+        day["temperatureC"] = round(day["temperatureC"] + (rng.random() - 0.5) * 1.6, 1)
+        if rng.random() < 0.33 and day["condition"] in ("sunny", "partlyCloudy", "cloudy"):
+            drift = -1 if rng.random() < 0.5 else 1
+            index = max(0, min(len(ladder) - 1, ladder.index(day["condition"]) + drift))
+            day["condition"] = ladder[index]
+            day["label"] = "Rain" if day["condition"] == "rain" else {"sunny": "Sunny", "partlyCloudy": "Sunny Periods", "cloudy": "Cloudy"}[day["condition"]]
+            is_night = day.get("period") == "night"
+            icons = {"sunny": 53, "partlyCloudy": 54, "cloudy": 75, "rain": 80} if is_night else {"sunny": 50, "partlyCloudy": 52, "cloudy": 60, "rain": 62}
+            day["iconCode"] = icons[day["condition"]]
+            day["iconUrl"] = f"https://www.hko.gov.hk/images/HKOWxIconOutline/pic{day['iconCode']}.png"
+            day["rainChancePct"] = max(0, min(95, day["rainChancePct"] + (15 if day["condition"] == "rain" else -8)))
+        day["rainChancePct"] = max(0, min(95, day["rainChancePct"] + round((rng.random() - 0.5) * 8)))
+    for point in weather.get("hourlyForecast", []):
+        point["temperatureC"] = point["temperatureC"] + round((rng.random() - 0.5) * 1.2)
+        point["rainChancePct"] = max(0, min(95, point["rainChancePct"] + round((rng.random() - 0.5) * 6)))
+    current = weather.get("current")
+    if current:
+        current["temperatureC"] = current["temperatureC"] + round((rng.random() - 0.5) * 1.4)
+
+
 def describe_forecast_change(previous, weather):
     previous = previous if isinstance(previous, dict) else {}
     previous_by_date = {day["date"]: day for day in previous.get("forecast", [])}
@@ -488,9 +517,9 @@ def weather_at_hour(daily, timestamp):
     temperature = daily["baseTemperature"] + daily_cycle
     public_daily = {key: value for key, value in daily.items() if key != "baseTemperature"}
     if daily["condition"] == "rain":
-        icon_code = {"light": 62, "moderate": 63, "heavy": 64}[daily["rainIntensity"]]
+        icon_code = ({"light": 80, "moderate": 81, "heavy": 82} if is_night else {"light": 62, "moderate": 63, "heavy": 64})[daily["rainIntensity"]]
     else:
-        icon_code = {"sunny": 51 if is_night else 50, "partlyCloudy": 51, "cloudy": 76 if is_night else 60, "thunderstorm": 65, "blizzard": 83, "heatwave": 90}.get(daily["condition"], 60)
+        icon_code = ({"sunny": 53, "partlyCloudy": 54, "cloudy": 75, "thunderstorm": 65, "blizzard": 83, "heatwave": 92} if is_night else {"sunny": 50, "partlyCloudy": 52, "cloudy": 60, "thunderstorm": 65, "blizzard": 83, "heatwave": 90}).get(daily["condition"], 75 if is_night else 60)
     return {
         **public_daily,
         "iconCode": icon_code,
@@ -568,9 +597,9 @@ def _nation_weather_impl(nation, now=None, territory=None, _with_territories=Fal
         rain_intensity = rain_intensity_for_hour(nation_id, hourly, hour) if condition == "rain" else None
         is_night = hour < 6 or hour >= 18
         if condition == "rain":
-            icon_code = {"light": 62, "moderate": 63, "heavy": 64}[rain_intensity]
+            icon_code = ({"light": 80, "moderate": 81, "heavy": 82} if is_night else {"light": 62, "moderate": 63, "heavy": 64})[rain_intensity]
         else:
-            icon_code = {"sunny": 51 if is_night else 50, "partlyCloudy": 51, "cloudy": 76 if is_night else 60, "thunderstorm": 65, "blizzard": 83, "heatwave": 90}.get(condition, 60)
+            icon_code = ({"sunny": 53, "partlyCloudy": 54, "cloudy": 75, "thunderstorm": 65, "blizzard": 83, "heatwave": 92} if is_night else {"sunny": 50, "partlyCloudy": 52, "cloudy": 60, "thunderstorm": 65, "blizzard": 83, "heatwave": 90}).get(condition, 75 if is_night else 60)
         label = f"{rain_intensity.title()} rain" if rain_intensity else {
             "sunny": "Sunny", "partlyCloudy": "Sunny Periods", "cloudy": "Cloudy", "rain": "Rain",
             "thunderstorm": "Thunderstorms", "blizzard": "Blizzard", "heatwave": "Hot",
@@ -602,9 +631,9 @@ def _nation_weather_impl(nation, now=None, territory=None, _with_territories=Fal
     )
     current_rain_intensity = rain_intensity_for_hour(nation_id, daily_profiles[0][1], utc_hour) if current_condition == "rain" else None
     if current_condition == "rain":
-        current_icon_code = {"light": 62, "moderate": 63, "heavy": 64}[current_rain_intensity]
+        current_icon_code = {"light": 80, "moderate": 81, "heavy": 82}[current_rain_intensity] if utc_hour < 6 or utc_hour >= 18 else {"light": 62, "moderate": 63, "heavy": 64}[current_rain_intensity]
     else:
-        current_icon_code = {"sunny": 51 if utc_hour < 6 or utc_hour >= 18 else 50, "partlyCloudy": 51, "cloudy": 76 if utc_hour < 6 or utc_hour >= 18 else 60, "thunderstorm": 65, "blizzard": 83, "heatwave": 90}.get(current_condition, 60)
+        current_icon_code = ({"sunny": 53, "partlyCloudy": 54, "cloudy": 75, "thunderstorm": 65, "blizzard": 83, "heatwave": 92} if utc_hour < 6 or utc_hour >= 18 else {"sunny": 50, "partlyCloudy": 52, "cloudy": 60, "thunderstorm": 65, "blizzard": 83, "heatwave": 90}).get(current_condition, 75 if utc_hour < 6 or utc_hour >= 18 else 60)
     current = {
         **weather_at_hour(daily_profiles[0][0], now),
         "condition": current_condition,
@@ -968,6 +997,10 @@ class RepositoryHandler(SimpleHTTPRequestHandler):
             for nation in nations:
                 previous = SAMPLE_FORECASTS.get(nation["id"])
                 weather = nation_weather(nation, refreshed_at)
+                # Per-refresh perturbation: each new forecast cycle nudges the
+                # deterministic baseline so consecutive refreshes differ.
+                cycle = int(refreshed_at // (6 * 3600))
+                perturb_forecast(weather, f"{nation['id']}|cycle:{cycle}")
                 SAMPLE_FORECASTS[nation["id"]] = {
                     "version": SAMPLE_WEATHER_SNAPSHOT_VERSION,
                     "generatedAt": weather["generatedAt"],
