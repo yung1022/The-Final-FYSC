@@ -527,6 +527,36 @@ def nation_weather(nation, now=None):
         "imminentChange": imminent_change(hourly_forecast, current["condition"], now),
     }
     payload["summary"] = weather_summary(payload)
+    # Extended outlook: HKO's "9-day forecast stretches to two weeks" style.
+    # Days 9..13 reuse weather_for_day directly (deterministic, seeded), with
+    # coarser confidence and no hourly detail, since they're beyond the
+    # hourly strip's range.
+    extended_outlook = []
+    for day_offset in range(9, 14):
+        profile, _ = weather_for_day(nation, day_start + day_offset * 86400, day_offset)
+        extended_outlook.append({
+            "date": profile["date"],
+            "dayOffset": day_offset,
+            "label": profile["label"],
+            "condition": profile["condition"],
+            "rainIntensity": profile["rainIntensity"],
+            "iconUrl": f"https://www.hko.gov.hk/images/HKOWxIconOutline/pic{{}}.png".format(90 if profile["condition"] == "heatwave" else 62 if profile["condition"] == "rain" else {"sunny": 50, "partlyCloudy": 51, "cloudy": 60, "thunderstorm": 65, "blizzard": 83}.get(profile["condition"], 60)),
+            "temperatureC": round(profile["baseTemperature"] + 2.5),
+            "rainChancePct": profile["rainChancePct"],
+            "windKph": profile["windKph"],
+            "humidityPct": profile["humidityPct"],
+            "confidencePct": round(max(25, min(42, profile["confidencePct"]))),
+        })
+    payload["extendedOutlook"] = extended_outlook
+    # Per-day rain probability for the colored probability graph, covering
+    # the full 14-day horizon (9 daily + 5 extended).
+    payload["rainProbability"] = [
+        {"date": day["date"], "dayOffset": day["dayOffset"], "probabilityPct": day["rainChancePct"], "confidencePct": day["confidencePct"]}
+        for day in payload["forecast"]
+    ] + [
+        {"date": day["date"], "dayOffset": day["dayOffset"], "probabilityPct": day["rainChancePct"], "confidencePct": day["confidencePct"]}
+        for day in extended_outlook
+    ]
     return payload
 
 
