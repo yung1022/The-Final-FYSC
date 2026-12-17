@@ -518,7 +518,7 @@ def nation_weather(nation, now=None):
         "temperatureC": weather_at_hour(daily_profiles[0][0], now)["temperatureC"] + current_temperature_noise(nation_id, now),
     }
     alerts.sort(key=lambda alert: (alert["dayOffset"], -alert["probabilityPct"]))
-    return {
+    payload = {
         "nationId": nation_id, "nationName": nation.get("name") or "Default",
         "generatedAt": datetime.fromtimestamp(now, timezone.utc).isoformat(),
         "validUntil": datetime.fromtimestamp((hour_slot + 1) * 3600, timezone.utc).isoformat(),
@@ -526,6 +526,62 @@ def nation_weather(nation, now=None):
         "current": current, "forecast": forecast, "hourlyForecast": hourly_forecast, "alerts": alerts,
         "imminentChange": imminent_change(hourly_forecast, current["condition"], now),
     }
+    payload["summary"] = weather_summary(payload)
+    return payload
+
+
+LABEL_MAP = {
+    "sunny": "Sunny", "partlyCloudy": "Sunny Periods", "cloudy": "Cloudy", "rain": "Rain",
+    "thunderstorm": "Thunderstorms", "blizzard": "Blizzard", "heatwave": "Hot",
+}
+
+
+def weather_summary(weather):
+    """HKO-style prose summary for one nation. Reads like the Observatory's
+    weather bulletins: current conditions, outlook through the next few days,
+    severe-event warnings, temperature ranges and wind/humidity notes."""
+    current, forecast, hourly_forecast = weather["current"], weather["forecast"], weather["hourlyForecast"]
+    alerts, imminent = weather["alerts"], weather.get("imminentChange")
+    parts = []
+
+    # Opening line: what it's doing right now, plus the immediate trend from
+    # the hourly strip (next 6 hours).
+    trend_labels = list(dict.fromkeys(point["label"] for point in hourly_forecast[1:7]))
+    opening = ("Overnight" if current["period"] == "night" else "At present") + f", conditions over {weather['nationName']} are {current['label'].lower()}"
+    if imminent:
+        opening += f", with {imminent['toLabel'].lower()} expected within the hour"
+    parts.append(opening + f". In the next few hours, expect {', '.join(label.lower() for label in trend_labels[:3])}.")
+
+    # Second line: temperature and wind from the daily profile.
+    temps = [day["temperatureC"] for day in forecast]
+    wind = current["windKph"]
+    wind_text = "fresh to strong" if wind >= 40 else "moderate to fresh" if wind >= 20 else "light"
+    parts.append(f"Temperatures will range from about {min(temps)} to {max(temps)} degrees. Winds will be {wind_text}, with humidity around {current['humidityPct']} per cent.")
+
+    # Third line: severe events, phrased like HKO warnings.
+    if alerts:
+        names = [
+            f"{alert['label'].lower()} ({alert['probabilityPct']}% chance, {'today' if alert['dayOffset'] == 0 else 'in ' + str(alert['dayOffset']) + ' day' + ('' if alert['dayOffset'] == 1 else 's')})"
+            for alert in alerts[:3]
+        ]
+        parts.append(f"There is a risk of {' and '.join(names)}.")
+    else:
+        parts.append("No significant severe weather is expected in the next few days.")
+
+    # Fourth line: the multi-day outlook, day-by-day from the daily forecast.
+    outlook = []
+    for index, day in enumerate(forecast[:5]):
+        if index == 0:
+            when = "Today"
+        elif index == 1:
+            when = "Tomorrow"
+        else:
+            when = datetime.fromisoformat(day["date"] + "T12:00:00+00:00").strftime("%A")
+        rain = f", {day['rainChancePct']}% chance of rain" if day.get("rainChancePct") is not None else ""
+        outlook.append(f"{when}: {day['label'].lower()}, {day['temperatureC']} degrees{rain}")
+    parts.append("Outlook: " + "; ".join(outlook) + ".")
+
+    return " ".join(parts)
 
 
 def imminent_change(hourly_forecast, current_condition, now):
