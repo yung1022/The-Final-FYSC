@@ -152,10 +152,7 @@
         </div>
       </section>
 
-      <section id="extended-section" hidden>
-        <div class="section-head"><h2>Extended outlook · days 10–14</h2><span class="forecast-note">Lower confidence, indicative only</span></div>
-        <div id="extended-forecast" class="forecast extended"><div class="empty">Loading extended outlook...</div></div>
-      </section>
+      <section id="extended-section" hidden></section>
     </main>
 
     <script>
@@ -318,39 +315,6 @@
         drawProbabilityChart('prob-min-chart', probability.minimum);
       }
 
-      // Extended days 10–14: same card layout as the nine-day forecast but
-      // rendered from the coarser extendedOutlook entries.
-      function renderExtendedOutlook(days) {
-        const section = document.getElementById('extended-section');
-        const list = document.getElementById('extended-forecast');
-        if (!days || !days.length) { section.hidden = true; return; }
-        section.hidden = false;
-        list.replaceChildren(...days.map((day) => {
-          const card = document.createElement('article');
-          card.className = 'day';
-          const date = document.createElement('div');
-          date.className = 'day-date';
-          date.textContent = new Date(`${day.date}T12:00:00Z`).toLocaleDateString(undefined, { weekday:'short', month:'short', day:'numeric', timeZone:'UTC' });
-          const icon = document.createElement('img');
-          icon.className = 'day-icon';
-          icon.loading = 'lazy';
-          icon.src = day.iconUrl || fallbackIconUrl(day.condition, day.rainIntensity, 'day');
-          icon.alt = `${day.label} weather`;
-          icon.addEventListener('error', () => { icon.hidden = true; }, { once:true });
-          const label = document.createElement('div');
-          label.className = 'day-label';
-          label.textContent = day.label;
-          const temp = document.createElement('div');
-          temp.className = 'day-temp';
-          temp.textContent = `${day.temperatureC}°`;
-          const meta = document.createElement('div');
-          meta.className = 'day-meta';
-          meta.textContent = `Rain ${day.rainChancePct}% · Wind ${day.windKph} km/h · Confidence ${day.confidencePct}%`;
-          card.append(date, icon, label, temp, meta);
-          return card;
-        }));
-      }
-
       function updateNationOptions(nations, selectedId) {
         nationDirectory = nations;
         select.replaceChildren(...nations.map((nation) => {
@@ -429,7 +393,6 @@
           : '';
         setText('confidence-note', `9-day outlook · updated ${new Date(forecastUpdated).toLocaleTimeString()}${updateNote}`);
         renderProbabilityCharts(weather.temperatureProbability);
-        renderExtendedOutlook(weather.extendedOutlook);
         statusEl.className = 'status';
         statusEl.textContent = `Updated ${new Date(weather.generatedAt).toLocaleTimeString()}`;
       }

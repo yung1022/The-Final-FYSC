@@ -150,6 +150,8 @@ async function writeWeatherForecast(nationId, weather) {
     forecast: weather.forecast,
     hourlyForecast: weather.hourlyForecast,
     alerts: weather.alerts,
+    current: weather.current,
+    currentGeneratedAt: weather.generatedAt,
   };
   const response = await fetch(weatherForecastUrl(nationId), {
     method: 'PUT',
@@ -174,8 +176,10 @@ async function weatherForNation(nation, now = Date.now()) {
     }
     return {
       ...generated,
+      currentGeneratedAt: snapshot.currentGeneratedAt || snapshot.generatedAt,
       forecastGeneratedAt: snapshot.generatedAt,
       forecastValidUntil: snapshot.validUntil,
+      current: snapshot.current,
       forecast: snapshot.forecast,
       hourlyForecast: snapshot.hourlyForecast,
       alerts: snapshot.alerts,
@@ -551,7 +555,8 @@ module.exports = async function handler(req, res) {
     }
 
     try {
-      if (url.searchParams.get('refresh') === 'forecast') {
+      if (url.searchParams.get('refresh') === 'forecast' || url.searchParams.get('refresh') === 'current') {
+        const mode = url.searchParams.get('refresh');
         const state = await readState();
         const refreshedAt = Date.now();
         const nations = Object.values(state.nations);
@@ -567,12 +572,16 @@ module.exports = async function handler(req, res) {
           return {
             nationId: nation.id,
             nationName: nation.name,
+            mode,
             previousGeneratedAt: previous ? previous.generatedAt : null,
+            currentConditionChanged: Boolean(previous && previous.current && previous.current.condition !== weather.current.condition),
+            currentCondition: weather.current.condition,
             ...describeForecastChange(previous, weather),
           };
         }));
         sendJson(res, 200, {
           refreshed: nations.length,
+          mode,
           refreshedAt: new Date(refreshedAt).toISOString(),
           nations: results,
         });

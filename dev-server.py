@@ -527,39 +527,18 @@ def nation_weather(nation, now=None):
         "imminentChange": imminent_change(hourly_forecast, current["condition"], now),
     }
     payload["summary"] = weather_summary(payload)
-    # Extended outlook: HKO's "9-day forecast stretches to two weeks" style.
-    # Days 9..13 reuse weather_for_day directly (deterministic, seeded), with
-    # coarser confidence and no hourly detail, since they're beyond the
-    # hourly strip's range.
-    extended_outlook = []
+    # 14-day temperature probability: days 9..13 reuse weather_for_day
+    # directly (deterministic, seeded) purely as graph input — they are NOT
+    # part of the visible extended-outlook cards.
+    probability_days = list(payload["forecast"])
     for day_offset in range(9, 14):
         profile, _ = weather_for_day(nation, day_start + day_offset * 86400, day_offset)
-        extended_outlook.append({
+        probability_days.append({
             "date": profile["date"],
             "dayOffset": day_offset,
-            "label": profile["label"],
-            "condition": profile["condition"],
-            "rainIntensity": profile["rainIntensity"],
-            "iconUrl": f"https://www.hko.gov.hk/images/HKOWxIconOutline/pic{{}}.png".format(90 if profile["condition"] == "heatwave" else 62 if profile["condition"] == "rain" else {"sunny": 50, "partlyCloudy": 51, "cloudy": 60, "thunderstorm": 65, "blizzard": 83}.get(profile["condition"], 60)),
             "temperatureC": round(profile["baseTemperature"] + 2.5),
-            "rainChancePct": profile["rainChancePct"],
-            "windKph": profile["windKph"],
-            "humidityPct": profile["humidityPct"],
-            "confidencePct": round(max(25, min(42, profile["confidencePct"]))),
         })
-    payload["extendedOutlook"] = extended_outlook
-    payload["temperatureProbability"] = temperature_probability([
-        *payload["forecast"], *extended_outlook,
-    ])
-    # Per-day rain probability for the colored probability graph, covering
-    # the full 14-day horizon (9 daily + 5 extended).
-    payload["rainProbability"] = [
-        {"date": day["date"], "dayOffset": day["dayOffset"], "probabilityPct": day["rainChancePct"], "confidencePct": day["confidencePct"]}
-        for day in payload["forecast"]
-    ] + [
-        {"date": day["date"], "dayOffset": day["dayOffset"], "probabilityPct": day["rainChancePct"], "confidencePct": day["confidencePct"]}
-        for day in extended_outlook
-    ]
+    payload["temperatureProbability"] = temperature_probability(probability_days)
     return payload
 
 
@@ -716,10 +695,15 @@ def weather_with_snapshot(nation, now=None):
         return {**generated, "cooldownBypassed": True}
     if not snapshot_usable:
         return generated
+    # Snapshot current weather is served alongside the forecast, refreshed by
+    # the external cron every 10 minutes — bad weather rarely appears
+    # suddenly, so a 10-minute-old observation is still representative.
     return {
         **generated,
+        "currentGeneratedAt": snapshot.get("currentGeneratedAt") or snapshot["generatedAt"],
         "forecastGeneratedAt": snapshot["generatedAt"],
         "forecastValidUntil": snapshot["validUntil"],
+        "current": snapshot["current"],
         "forecast": snapshot["forecast"],
         "hourlyForecast": snapshot["hourlyForecast"],
         "alerts": snapshot["alerts"],
@@ -823,7 +807,8 @@ class RepositoryHandler(SimpleHTTPRequestHandler):
         entries = read_entries()
         seed_nations(entries)
         query = parse_qs(urlparse(self.path).query)
-        if query.get("refresh", [""])[0] == "forecast":
+        refresh_mode = query.get("refresh", [""])[0]
+        if refresh_mode in ("forecast", "current"):
             refreshed_at = datetime.now(timezone.utc).timestamp()
             nations = list(SAMPLE_NATIONS["nations"].values())
             results = []
@@ -837,15 +822,21 @@ class RepositoryHandler(SimpleHTTPRequestHandler):
                     "forecast": weather["forecast"],
                     "hourlyForecast": weather["hourlyForecast"],
                     "alerts": weather["alerts"],
+                    "current": weather["current"],
+                    "currentGeneratedAt": weather["generatedAt"],
                 }
                 results.append({
                     "nationId": nation["id"],
                     "nationName": nation["name"],
+                    "mode": refresh_mode,
                     "previousGeneratedAt": previous["generatedAt"] if previous else None,
+                    "currentConditionChanged": bool(previous and previous.get("current") and previous["current"].get("condition") != weather["current"]["condition"]),
+                    "currentCondition": weather["current"]["condition"],
                     **describe_forecast_change(previous, weather),
                 })
             self.send_json(200, {
                 "refreshed": len(nations),
+                "mode": refresh_mode,
                 "refreshedAt": datetime.fromtimestamp(refreshed_at, timezone.utc).isoformat(),
                 "nations": results,
             })
