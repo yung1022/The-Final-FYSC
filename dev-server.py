@@ -64,6 +64,89 @@ SAMPLE_NATIONS = {
 SAMPLE_FORECASTS = {}
 SAMPLE_WEATHER_SNAPSHOT_VERSION = 10
 SAMPLE_COOLDOWN_BYPASS = {"active": False}
+SATELLITE_REFRESH_MS = 10 * 60  # satellite frame cadence, matches the cron
+
+
+def territories_for_nation(nation):
+    """Deterministic per-nation territory set: a handful of named areas laid
+    out on the shared map canvas. Default nation deliberately has exactly
+    one, so its map is a single contiguous holding."""
+    nation_id = str(nation.get("id") or "default")
+    seed = int.from_bytes(hashlib.sha256(f"{nation_id}|territories".encode()).digest()[:8], "big")
+    rng = random.Random(seed)
+    if nation_id == "default":
+        count = 1
+    else:
+        count = 3 + int(rng.random() * 3)  # 3..5 territories
+    prefixes = ["North", "South", "East", "West", "Central", "Upper", "Lower", "Coastal", "Highland"]
+    suffixes = ["Reach", "March", "Vale", "Downs", "Basin", "Ridge", "Plains", "Shore"]
+    territories = []
+    # Laid out on a unit square, jittered so shapes never overlap exactly.
+    for index in range(count):
+        name = f"{prefixes[int(rng.random() * len(prefixes))]} {suffixes[int(rng.random() * len(suffixes))]}"
+        territories.append({
+            "id": f"{nation_id}-t{index + 1}",
+            "nationId": nation_id,
+            "name": name,
+            # Normalised 0..1 map coordinates for the selector map.
+            "x": round(0.14 + rng.random() * 0.72, 3),
+            "y": round(0.14 + rng.random() * 0.72, 3),
+            "radius": round(0.09 + rng.random() * 0.07, 3),
+            # Per-territory micro-climate offsets applied on top of the
+            # nation weather: coastal/lowland vs highland variation.
+            "temperatureOffsetC": round((rng.random() - 0.5) * 3.4, 1),
+            "humidityOffsetPct": int((rng.random() - 0.5) * 14),
+            "windOffsetKph": round((rng.random() - 0.5) * 8, 1),
+            "cloudBias": round(rng.random() * 0.3 - 0.15, 3),
+        })
+    return territories
+
+
+def satellite_frame(nation_id, territory, weather, now):
+    """Synthetic satellite frame for one territory that MUST agree with the
+    reported current weather: cloud density follows the condition's cloud
+    rank, rain shows streaky bands, thunderstorms add a bright core, clear
+    skies show bare ground. Deterministic per 10-minute slot so repeated
+    calls don't flicker, and seeded per territory so neighbouring areas
+    differ but never contradict the weather."""
+    slot = int(now // SATELLITE_REFRESH_MS)
+    seed = int.from_bytes(hashlib.sha256(f"{nation_id}|{territory['id']}|sat:{slot}".encode()).digest()[:8], "big")
+    rng = random.Random(seed)
+    condition = weather["condition"]
+    # Base cloud amount per condition, nudged by the territory's micro-climate.
+    base_cloud = {
+        "sunny": 0.06, "partlyCloudy": 0.38, "cloudy": 0.72,
+        "rain": 0.85, "thunderstorm": 0.95, "blizzard": 0.9, "heatwave": 0.04,
+    }.get(condition, 0.4)
+    cloud_amount = max(0.0, min(1.0, base_cloud + territory["cloudBias"] + (rng.random() - 0.5) * 0.08))
+    # Cloud cell field: irregular blobs, denser and lower when overcast.
+    cells = []
+    cell_count = int(14 + cloud_amount * 26)
+    for _ in range(cell_count):
+        cells.append({
+            "x": round(rng.random(), 3),
+            "y": round(rng.random(), 3),
+            "radius": round(0.05 + rng.random() * (0.10 + cloud_amount * 0.10), 3),
+            "opacity": round(0.25 + rng.random() * 0.75, 3),
+        })
+    frame = {
+        "slot": slot,
+        "capturedAt": datetime.fromtimestamp(slot * SATELLITE_REFRESH_MS, timezone.utc).isoformat(),
+        "cloudAmount": round(cloud_amount, 3),
+        "cells": cells,
+    }
+    if condition == "rain":
+        # Streaky rain bands sweeping one direction.
+        frame["rainBands"] = [{
+            "angle": round(rng.random() * 180, 1),
+            "spacing": round(0.08 + rng.random() * 0.06, 3),
+            "opacity": 0.5 if (weather.get("rainIntensity") == "heavy") else 0.3,
+        }]
+    if condition == "thunderstorm":
+        frame["stormCore"] = {"x": round(0.3 + rng.random() * 0.4, 3), "y": round(0.3 + rng.random() * 0.4, 3), "radius": 0.18}
+    if condition == "blizzard":
+        frame["snowVeil"] = {"opacity": 0.65}
+    return frame
 
 
 def describe_forecast_change(previous, weather):
@@ -417,9 +500,25 @@ def weather_at_hour(daily, timestamp):
     }
 
 
-def nation_weather(nation, now=None):
+def nation_weather(nation, now=None, territory=None, _is_core=False):
+    """Nation weather payload. With _is_core=True the territories block is
+    skipped, giving the shared base timeline used by territory_weather."""
+    if territory is None and not _is_core:
+        return _nation_weather_impl(nation, now, territory=None, _with_territories=True)
+    return _nation_weather_impl(nation, now, territory=territory, _with_territories=False)
+
+
+def nation_weather_core(nation, now=None):
+    return _nation_weather_impl(nation, now, territory=None, _with_territories=False)
+
+
+def _nation_weather_impl(nation, now=None, territory=None, _with_territories=False):
     now = now or datetime.now(timezone.utc).timestamp()
     nation_id = str(nation.get("id") or "default")
+    territory = territory or None
+    temp_offset = float(territory["temperatureOffsetC"]) if territory else 0.0
+    humidity_offset = int(territory["humidityOffsetPct"]) if territory else 0
+    wind_offset = float(territory["windOffsetKph"]) if territory else 0.0
     hour_slot = int(now // 3600)
     now_date = datetime.fromtimestamp(now, timezone.utc).date()
     day_start = datetime.combine(now_date, datetime.min.time(), timezone.utc).timestamp()
@@ -456,11 +555,12 @@ def nation_weather(nation, now=None):
         index = max(0, min(9, day_offset))
         profile, hourly = daily_profiles[index]
 
-        # Smoothly blended continuous fields (each day anchored at noon).
+        # Smoothly blended continuous fields (each day anchored at noon),
+        # then shifted by the territory's micro-climate offsets.
         temperature = blend_across_days(daily_profiles, day_start, timestamp, lambda h: h["baseTemperature"]) \
-            + math.cos(((hour - 15) / 24) * math.pi * 2) * 3.2
-        humidity = round(blend_across_days(daily_profiles, day_start, timestamp, lambda h: h["humidity"]))
-        wind = round(blend_across_days(daily_profiles, day_start, timestamp, lambda h: h["windKph"]))
+            + math.cos(((hour - 15) / 24) * math.pi * 2) * 3.2 + temp_offset
+        humidity = round(blend_across_days(daily_profiles, day_start, timestamp, lambda h: h["humidity"]) + humidity_offset)
+        wind = round(blend_across_days(daily_profiles, day_start, timestamp, lambda h: h["windKph"]) + wind_offset)
         moisture = blend_across_days(daily_profiles, day_start, timestamp, lambda h: h["moisture"])
 
         # Hourly-refined condition from the day's deterministic sequence.
@@ -515,8 +615,13 @@ def nation_weather(nation, now=None):
         }[current_condition],
         "iconCode": current_icon_code,
         "iconUrl": f"https://www.hko.gov.hk/images/HKOWxIconOutline/pic{current_icon_code}.png",
-        "temperatureC": weather_at_hour(daily_profiles[0][0], now)["temperatureC"] + current_temperature_noise(nation_id, now),
+        "temperatureC": weather_at_hour(daily_profiles[0][0], now)["temperatureC"] + current_temperature_noise(nation_id, now) + temp_offset,
     }
+    if territory:
+        current["humidityPct"] = max(5, min(100, current.get("humidityPct", 60) + humidity_offset))
+        current["windKph"] = max(0, round(current.get("windKph", 10) + wind_offset))
+        current["territoryId"] = territory["id"]
+        current["territoryName"] = territory["name"]
     alerts.sort(key=lambda alert: (alert["dayOffset"], -alert["probabilityPct"]))
     payload = {
         "nationId": nation_id, "nationName": nation.get("name") or "Default",
@@ -539,7 +644,55 @@ def nation_weather(nation, now=None):
             "temperatureC": round(profile["baseTemperature"] + 2.5),
         })
     payload["temperatureProbability"] = temperature_probability(probability_days)
+    if _with_territories:
+        payload["territories"] = [
+            {**territory, "weather": territory_weather(nation, territory, now)}
+            for territory in territories_for_nation(nation)
+        ]
     return payload
+
+
+def nation_weather_core(nation, now=None):
+    return _nation_weather_impl(nation, now, territory=None, _with_territories=False)
+
+
+def territory_weather(nation, territory, now):
+    """Nation weather engine re-run for one territory: identical forecast
+    timeline, live observation drifts per territory, offsets applied, plus
+    the aligned satellite frame."""
+    # Derive a pseudo-nation whose id drives only the observation rolls; the
+    # daily/hourly forecast seeds stay tied to the parent nation id.
+    pseudo = {"id": f"{nation.get('id')}|{territory['id']}", "name": nation.get("name")}
+    observation_seed_key = pseudo["id"]
+    # Temporarily swap the seed source used by the live-observation helpers.
+    # Simplest correct approach: compute the nation weather once (shared
+    # timeline), then re-run only the live observation part per territory.
+    base = nation_weather_core(nation, now)
+    current = dict(base["current"])
+    # Per-territory live observation: drift the condition one step with its
+    # own seed (hourly forecast still carries most of the weight).
+    drift_condition = current_condition_for_hour(
+        observation_seed_key,
+        base["hourlyForecast"][0]["condition"] if base["hourlyForecast"] else current["condition"],
+        now,
+    )
+    if drift_condition != current["condition"]:
+        current["condition"] = drift_condition
+        current["label"] = {
+            "sunny": "Sunny", "partlyCloudy": "Sunny Periods", "cloudy": "Cloudy", "rain": "Rain",
+            "thunderstorm": "Thunderstorms", "blizzard": "Blizzard", "heatwave": "Hot",
+        }[drift_condition]
+    temp_offset = float(territory["temperatureOffsetC"])
+    humidity_offset = int(territory["humidityOffsetPct"])
+    wind_offset = float(territory["windOffsetKph"])
+    current["temperatureC"] = current.get("temperatureC", 15) + temp_offset
+    current["humidityPct"] = max(5, min(100, current.get("humidityPct", 60) + humidity_offset))
+    current["windKph"] = max(0, round(current.get("windKph", 10) + wind_offset))
+    current["territoryId"] = territory["id"]
+    current["territoryName"] = territory["name"]
+    weather = {**base, "current": current}
+    weather["satellite"] = satellite_frame(nation.get("id") or "default", territory, current, now)
+    return weather
 
 
 LABEL_MAP = {

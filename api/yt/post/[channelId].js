@@ -1,5 +1,5 @@
 const { offlineGrowthAt, currentUnixTime } = require('../../../lib/offline-growth');
-const { getNationWeather } = require('../../../lib/nationality-weather');
+const { getNationWeather, findTerritory, territoryCurrent } = require('../../../lib/nationality-weather');
 const { readState } = require('../../../lib/nationality-store');
 
 const MIN_YT_GROWTH = 1000;
@@ -85,10 +85,16 @@ async function weatherGrowthMultiplier(userId) {
     const state = await readState();
     const nationId = state.memberships[userId] || 'default';
     const nation = state.nations[nationId] || state.nations.default;
-    const condition = getNationWeather(nation).current.condition;
-    return WEATHER_GROWTH_MULTIPLIERS[condition] || 1;
+    // A user must LIVE somewhere: their residence is the territory they've
+    // picked inside their nation. No residence = no weather boost.
+    const residence = state.residences?.[userId];
+    if (!residence) return { multiplier: 1, reason: 'no-residence' };
+    const territory = findTerritory(nation, residence.territoryId);
+    if (!territory) return { multiplier: 1, reason: 'invalid-residence' };
+    const weather = territoryCurrent(nation, territory).weather;
+    return { multiplier: WEATHER_GROWTH_MULTIPLIERS[weather.current.condition] || 1, condition: weather.current.condition, territory: territory.name };
   } catch (error) {
-    return 1;
+    return { multiplier: 1, reason: 'error' };
   }
 }
 
@@ -137,7 +143,8 @@ module.exports = async function handler(req, res) {
     const previousTempsub = sanitizeNumber(user.tempsub, 0);
     const previousOfflineduration = sanitizeNumber(user.ytofflineduration, now);
     const baseGrowth = MIN_YT_GROWTH + Math.random() * (MAX_YT_GROWTH - MIN_YT_GROWTH);
-    const addedGrowth = Math.round(baseGrowth * await weatherGrowthMultiplier(user.userId) * 100) / 100;
+    const weatherBoost = await weatherGrowthMultiplier(user.userId);
+    const addedGrowth = Math.round(baseGrowth * weatherBoost.multiplier * 100) / 100;
     const tempSubGain = offlineGrowthAt(previousYtGrowth, previousOfflineduration, now);
 
     const next = {
@@ -157,6 +164,12 @@ module.exports = async function handler(req, res) {
       channelId,
       userId: user.userId,
       addedGrowth,
+      weatherBoost: weatherBoost.multiplier !== 1 ? { multiplier: weatherBoost.multiplier, condition: weatherBoost.condition, territory: weatherBoost.territory } : null,
+      boostNote: weatherBoost.reason === 'no-residence'
+        ? 'No boost: you have not chosen a residence. Pick an area on the weather map first.'
+        : weatherBoost.reason === 'invalid-residence'
+          ? 'No boost: your residence no longer exists. Pick a new area on the weather map.'
+          : null,
       currentYtGrowth: saved.ytgrowth,
       subGain: Number(tempSubGain),
       tempsub: Number(saved.tempsub),

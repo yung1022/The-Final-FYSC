@@ -199,7 +199,7 @@
         const { nations, account } = data;
         statusEl.className = 'status';
         statusEl.textContent = account
-          ? `Connected as ${account.username || 'Discord user'} · ${Math.round(account.subscriberCount).toLocaleString()} displayed subscribers`
+          ? `Connected as ${account.username || 'Discord user'} · ${Math.round(account.subscriberCount).toLocaleString()} displayed subscribers${account.residence ? ` · lives in ${account.residence.territoryId}` : ' · no residence set (no sub boost when posting!)'}`
           : 'Connect Discord to request membership, create a nationality, or manage requests.';
 
         document.getElementById('nation-count').textContent = `${nations.length.toLocaleString()} total`;

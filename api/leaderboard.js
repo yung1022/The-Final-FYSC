@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const { displayedSubscribers, sortByDisplayedSubscribers } = require('../lib/offline-growth');
-const { getNationWeather } = require('../lib/nationality-weather');
+const { getNationWeather, territoriesForNation } = require('../lib/nationality-weather');
 const { getSessionFromRequest, requireDiscordSession } = require('./lib/discord-auth');
 const {
   DEFAULT_NATION_ID,
@@ -354,6 +354,7 @@ async function handleNationality(req, res) {
         userId,
         username: session.discordUsername || null,
         membership,
+        residence: state.residences?.[userId] || null,
         ownedNationId: ownedNation?.id || null,
         subscriberCount,
         canCreate: subscriberCount > 1_000_000 && membership === DEFAULT_NATION_ID && !ownedNation,
@@ -463,6 +464,9 @@ async function handleNationality(req, res) {
             throw createHttpError(409, 'A nationality owner cannot join another nationality');
           }
           state.memberships[requesterId] = nation.id;
+          // Moving nations invalidates the old residence: it belonged to the
+          // previous nation. Re-pick an area in the new one.
+          delete state.residences[requesterId];
         }
         delete state.requests[requesterId];
         return { userId: requesterId, nationId: nation.id, action: body.action };
@@ -478,6 +482,13 @@ async function handleNationality(req, res) {
         if (getNationForOwner(state, userId)) throw createHttpError(409, 'Nationality owners cannot leave their own nationality');
         state.memberships[userId] = DEFAULT_NATION_ID;
         delete state.requests[userId];
+        // Back in the default nation: auto-assign its single area again.
+        state.residences[userId] = {
+          territoryId: `${DEFAULT_NATION_ID}-t1`,
+          nationId: DEFAULT_NATION_ID,
+          setAt: new Date().toISOString(),
+          automatic: true,
+        };
         return { membership: DEFAULT_NATION_ID };
       });
       sendJson(res, 200, result);
@@ -490,6 +501,28 @@ async function handleNationality(req, res) {
         delete state.requests[userId];
       });
       sendJson(res, 200, { cancelled: true });
+      return;
+    }
+
+    if (body.action === 'set-residence' || body.action === 'move-residence') {
+      const territoryId = String(body.territoryId || '');
+      const { result } = await mutateState((state) => {
+        const nationId = state.memberships[userId] || DEFAULT_NATION_ID;
+        const nation = state.nations[nationId] || state.nations[DEFAULT_NATION_ID];
+        // Validate the territory belongs to the user's OWN nation — you can
+        // only live in an area of a nation you are a member of.
+        const territory = territoriesForNation(nation).find((item) => item.id === territoryId);
+        if (!territory || territory.nationId !== nationId) {
+          throw createHttpError(403, 'You can only live in an area owned by your nationality. Join that nation first.');
+        }
+        state.residences[userId] = {
+          territoryId,
+          nationId,
+          setAt: new Date().toISOString(),
+        };
+        return state.residences[userId];
+      });
+      sendJson(res, 200, { residence: result });
       return;
     }
 

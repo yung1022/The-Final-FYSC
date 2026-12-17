@@ -69,6 +69,22 @@
       .prob-chart-wrap canvas { display:block; width:100%; min-width:720px; height:220px; }
       .probability-legend { display:flex; align-items:center; gap:8px; margin-top:6px; color:var(--muted); font-size:11px; flex-wrap:wrap; }
       .legend-scale { width:160px; height:12px; border-radius:3px; background:linear-gradient(90deg,#1e4bd8,#3f8fe0,#57c9a8,#ffd94a,#f08c2e,#d8352a,#8e1fb0); }
+      .map-and-satellite { display:grid; grid-template-columns:minmax(240px,340px) minmax(0,1fr); gap:16px; align-items:stretch; }
+      @media (max-width:760px) { .map-and-satellite { grid-template-columns:1fr; } }
+      .territory-map { position:relative; aspect-ratio:4/3; border:1px solid var(--line); border-radius:8px; background:linear-gradient(160deg,#123244,#0b1c28); overflow:hidden; }
+      .territory-blob { position:absolute; border-radius:50%; border:2px solid rgba(163,184,197,.5); background:rgba(119,220,232,.08); cursor:pointer; transition:background .2s ease; padding:0; color:inherit; font:inherit; }
+      .territory-blob:hover { background:rgba(119,220,232,.2); }
+      .territory-blob.selected { border-color:#77dce8; background:rgba(119,220,232,.28); }
+      .territory-blob .blob-label { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); font-size:9px; pointer-events:none; white-space:nowrap; }
+      .satellite-panel { border:1px solid var(--line); border-radius:8px; background:rgba(16,35,44,.78); padding:12px; }
+      .satellite-head { display:flex; justify-content:space-between; align-items:baseline; gap:10px; margin-bottom:8px; }
+      #satellite-title { font-weight:700; }
+      .satellite-canvas { width:100%; aspect-ratio:16/9; display:block; border-radius:6px; }
+      .satellite-caption { margin-top:6px; color:var(--muted); font-size:11px; }
+      .residence-button { margin-top:10px; padding:8px 14px; border:1px solid #77dce8; border-radius:6px; background:rgba(119,220,232,.12); color:inherit; font:inherit; font-weight:700; cursor:pointer; }
+      .residence-button:hover { background:rgba(119,220,232,.22); }
+      .residence-button:disabled { opacity:.5; cursor:not-allowed; }
+      .residence-status { margin-top:6px; color:var(--muted); font-size:11px; }
       .forecast.extended { grid-template-columns:repeat(5, minmax(130px,1fr)); }
       @media (max-width:760px) { .forecast.extended { grid-template-columns:repeat(2,1fr); } }
       @media (max-width:760px) {
@@ -93,6 +109,20 @@
         <label for="nation-select">Nation <select id="nation-select" aria-label="Choose nationality"></select></label>
         <span id="status" class="status">Loading nation weather...</span>
       </div>
+
+      <section id="territory-map-section">
+        <div class="section-head"><h2>Map · choose an area</h2><span class="forecast-note">Each area has its own live conditions and satellite view</span></div>
+        <div class="map-and-satellite">
+          <div id="territory-map" class="territory-map" role="listbox" aria-label="Territory map"></div>
+          <div class="satellite-panel">
+            <div class="satellite-head"><span id="satellite-title">Satellite</span><span id="satellite-time" class="forecast-note"></span></div>
+            <canvas id="satellite-canvas" class="satellite-canvas" aria-label="Simulated satellite image of the selected territory"></canvas>
+            <div id="satellite-caption" class="satellite-caption"></div>
+            <button id="set-residence" type="button" class="residence-button">Set as residence</button>
+            <div id="residence-status" class="residence-status"></div>
+          </div>
+        </div>
+      </section>
 
       <section id="current" class="current" hidden>
         <div class="current-main"><img id="current-icon" class="current-icon" alt="" /><div class="current-copy"><span class="eyebrow">Current conditions</span><div id="condition" class="condition"></div><div id="location" class="location"></div></div></div>
@@ -164,6 +194,8 @@
       let selectedNationId = params.get('nationId') || '';
       let isInitialLoad = true;
       let hourlyPoints = [];
+      let territories = [];
+      let selectedTerritoryId = '';
 
       function setText(id, value) { document.getElementById(id).textContent = value; }
 
@@ -315,6 +347,193 @@
         drawProbabilityChart('prob-min-chart', probability.minimum);
       }
 
+      // Territory selector map: blobs positioned by the backend's normalised
+      // coordinates, sized by radius; picking one switches the live reading.
+      function renderTerritoryMap(territoryList, selectedId) {
+        const map = document.getElementById('territory-map');
+        map.replaceChildren(...territoryList.map((territory) => {
+          const blob = document.createElement('button');
+          blob.type = 'button';
+          blob.className = `territory-blob${territory.id === selectedId ? ' selected' : ''}`;
+          blob.setAttribute('role', 'option');
+          blob.setAttribute('aria-selected', territory.id === selectedId ? 'true' : 'false');
+          blob.style.left = `${territory.x * 100}%`;
+          blob.style.top = `${territory.y * 100}%`;
+          blob.style.width = `${territory.radius * 2 * 100}%`;
+          blob.style.aspectRatio = '1';
+          blob.style.transform = 'translate(-50%,-50%)';
+          const label = document.createElement('span');
+          label.className = 'blob-label';
+          label.textContent = territory.name;
+          blob.append(label);
+          blob.addEventListener('click', () => {
+            selectedTerritoryId = territory.id;
+            renderTerritoryView(territories);
+          });
+          blob.title = territory.name;
+          return blob;
+        }));
+      }
+
+      // Satellite image renderer: draws the synthetic frame so clouds, rain
+      // bands and storm cores line up with the reported current weather.
+      function drawSatellite(frame, current) {
+        const canvas = document.getElementById('satellite-canvas');
+        const context = canvas.getContext('2d');
+        const bounds = canvas.getBoundingClientRect();
+        const ratio = window.devicePixelRatio || 1;
+        canvas.width = Math.round(bounds.width * ratio);
+        canvas.height = Math.round(bounds.height * ratio);
+        context.setTransform(ratio, 0, 0, ratio, 0, 0);
+        const width = bounds.width;
+        const height = bounds.height;
+        const night = current.period === 'night';
+
+        // Ground: darker bare earth at night, warmer land by day. Heatwave
+        // tints the ground, blizzard whites it out.
+        const ground = context.createLinearGradient(0, 0, 0, height);
+        if (current.condition === 'blizzard') {
+          ground.addColorStop(0, '#cfd8dc'); ground.addColorStop(1, '#b0bec5');
+        } else if (night) {
+          ground.addColorStop(0, '#0d1f12'); ground.addColorStop(1, '#16321c');
+        } else if (current.condition === 'heatwave') {
+          ground.addColorStop(0, '#6b5a2e'); ground.addColorStop(1, '#8a743a');
+        } else {
+          ground.addColorStop(0, '#24421f'); ground.addColorStop(1, '#35592b');
+        }
+        context.fillStyle = ground;
+        context.fillRect(0, 0, width, height);
+
+        // Coastline hint: water strip along one edge, so the frame reads as
+        // a real region rather than an abstract rectangle.
+        context.fillStyle = night ? '#0a1c33' : '#173a5e';
+        context.beginPath();
+        context.moveTo(0, height);
+        context.lineTo(width * 0.22, height);
+        context.quadraticCurveTo(width * 0.1, height * 0.6, 0, height * 0.55);
+        context.closePath();
+        context.fill();
+
+        // Rain bands sweep the frame under the clouds.
+        if (frame.rainBands && frame.rainBands.length) {
+          const band = frame.rainBands[0];
+          context.save();
+          context.translate(width / 2, height / 2);
+          context.rotate((band.angle * Math.PI) / 180);
+          context.strokeStyle = `rgba(173,216,255,${band.opacity})`;
+          context.lineWidth = 2;
+          for (let offset = -width; offset <= width; offset += band.spacing * width) {
+            context.beginPath();
+            context.moveTo(offset, -height);
+            context.lineTo(offset, height);
+            context.stroke();
+          }
+          context.restore();
+        }
+
+        // Cloud cells: soft white blobs, denser overcast = more overlap.
+        for (const cell of frame.cells) {
+          const gradient = context.createRadialGradient(cell.x * width, cell.y * height, 0, cell.x * width, cell.y * height, cell.radius * width);
+          gradient.addColorStop(0, `rgba(255,255,255,${cell.opacity})`);
+          gradient.addColorStop(1, 'rgba(255,255,255,0)');
+          context.fillStyle = gradient;
+          context.fillRect(0, 0, width, height);
+        }
+
+        // Blizzard veil.
+        if (frame.snowVeil) {
+          context.fillStyle = `rgba(240,246,250,${frame.snowVeil.opacity})`;
+          context.fillRect(0, 0, width, height);
+        }
+
+        // Thunderstorm core: bright cell with an anvil glow.
+        if (frame.stormCore) {
+          const core = frame.stormCore;
+          const glow = context.createRadialGradient(core.x * width, core.y * height, 0, core.x * width, core.y * height, core.radius * width);
+          glow.addColorStop(0, 'rgba(255,255,255,.95)');
+          glow.addColorStop(0.5, 'rgba(200,220,255,.55)');
+          glow.addColorStop(1, 'rgba(120,150,220,0)');
+          context.fillStyle = glow;
+          context.fillRect(0, 0, width, height);
+        }
+
+        // Frame border + timestamp burn-in, like real satellite products.
+        context.strokeStyle = 'rgba(163,184,197,.35)';
+        context.strokeRect(0.5, 0.5, width - 1, height - 1);
+        context.fillStyle = 'rgba(255,255,255,.85)';
+        context.font = '10px Manrope, sans-serif';
+        context.textAlign = 'right';
+        context.fillText(new Date(frame.capturedAt).toLocaleTimeString(), width - 8, 14);
+      }
+
+      // Set the viewed territory as the signed-in user's residence. The
+      // residence drives the sub-boost multiplier when posting. The server
+      // rejects areas outside the user's nation; default-nation users are
+      // auto-assigned to their nation's single area.
+      async function setResidence(territoryId) {
+        const button = document.getElementById('set-residence');
+        button.disabled = true;
+        try {
+          const response = await fetch('/api/leaderboard/nationality', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'set-residence', territoryId }),
+          });
+          const data = await response.json().catch(() => ({}));
+          const territory = territories.find((item) => item.id === territoryId);
+          document.getElementById('residence-status').textContent = response.ok
+            ? `You now live in ${territory?.name || territoryId}. Sub boost is based on this area's weather.`
+            : (data.error || 'Could not set residence — connect Discord first.');
+        } finally {
+          button.disabled = false;
+        }
+      }
+
+      function renderResidenceControls(residence, membershipNationId, signedIn) {
+        const button = document.getElementById('set-residence');
+        const status = document.getElementById('residence-status');
+        const territory = territories.find((item) => item.id === selectedTerritoryId);
+        if (!signedIn) {
+          button.hidden = true;
+          status.textContent = 'Connect Discord to choose a residence.';
+          return;
+        }
+        button.hidden = false;
+        const isOwnNation = !membershipNationId || territory?.nationId === membershipNationId;
+        button.disabled = !isOwnNation;
+        button.textContent = residence?.territoryId === selectedTerritoryId
+          ? 'Current residence'
+          : isOwnNation ? 'Set as residence'
+            : `Owned by ${territories.find((item) => item.id === selectedTerritoryId)?.nationId || 'another nation'}`;
+        status.textContent = residence
+          ? `You live in ${residence.territoryId}.`
+          : 'No residence set — posting earns no weather boost until you pick an area.';
+      }
+
+      function renderTerritoryView(territoryList) {
+        if (!territoryList || !territoryList.length) return;
+        if (!territoryList.some((territory) => territory.id === selectedTerritoryId)) {
+          selectedTerritoryId = territoryList[0].id;
+        }
+        renderTerritoryMap(territoryList, selectedTerritoryId);
+        const territory = territoryList.find((item) => item.id === selectedTerritoryId);
+        const weather = territory.weather;
+        const current = weather.current;
+        drawSatellite(weather.satellite, current);
+        setText('satellite-title', `Satellite · ${territory.name}`);
+        setText('satellite-time', `Frame ${new Date(weather.satellite.capturedAt).toLocaleTimeString()} · ${(weather.satellite.cloudAmount * 100).toFixed(0)}% cloud`);
+        setText('satellite-caption', `${territory.name}: ${current.label}, ${current.temperatureC}°C · satellite agrees with the live reading`);
+        // Sync the big current-conditions panel to the selected territory.
+        setText('condition', current.label);
+        setText('location', `${territory.name} · ${weather.nationName} · ${current.period} (UTC)`);
+        setText('temperature', `${current.temperatureC}°`);
+        setText('wind', `${current.windKph} km/h`);
+        setText('humidity', `${current.humidityPct}%`);
+        const icon = document.getElementById('current-icon');
+        setWeatherIcon(icon, current);
+        renderResidenceControls(accountInfo?.residence, accountInfo?.membership, Boolean(accountInfo));
+      }
+
       function updateNationOptions(nations, selectedId) {
         nationDirectory = nations;
         select.replaceChildren(...nations.map((nation) => {
@@ -336,6 +555,8 @@
         setText('temperature', `${weather.current.temperatureC}°`);
         setText('wind', `${weather.current.windKph} km/h`);
         setText('humidity', `${weather.current.humidityPct}%`);
+        territories = weather.territories || [];
+        renderTerritoryView(territories);
         renderImminentChange(weather.imminentChange);
         const summaryText = weather.summary;
         document.getElementById('summary-section').hidden = !summaryText;
@@ -548,6 +769,23 @@
         tooltip.style.top = '8px';
       }
 
+      let accountInfo = null;
+
+      async function loadAccount() {
+        try {
+          const response = await fetch('/api/leaderboard/nationality', { cache: 'no-store' });
+          const data = await response.json();
+          accountInfo = data.account || null;
+        } catch (error) {
+          accountInfo = null;
+        }
+        renderTerritoryView(territories);
+      }
+
+      document.getElementById('set-residence').addEventListener('click', () => {
+        if (selectedTerritoryId) setResidence(selectedTerritoryId);
+      });
+
       async function loadWeather() {
         try {
           const query = isInitialLoad && focusedUserId
@@ -566,6 +804,7 @@
             selectedNationId = data.nation.id;
             select.value = selectedNationId;
             render(data.weather);
+            loadAccount();
           } else if (Array.isArray(data.nations) && data.nations.length) {
             const first = data.nations.find((nation) => nation.id === selectedNationId) || data.nations[0];
             selectedNationId = first.id;
