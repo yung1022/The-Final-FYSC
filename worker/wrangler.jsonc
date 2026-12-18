@@ -7,7 +7,8 @@
   "compatibility_flags": ["nodejs_compat", "nodejs_compat_populate_process_env"],
   "vars": {
     "CORS_ORIGINS": "https://the-final-fysc.vercel.app,https://www.thefinalfysc.com,https://thefinalfysc.com",
-    "FRONTEND_ORIGIN": "https://the-final-fysc.vercel.app"
+    "FRONTEND_ORIGIN": "https://the-final-fysc.vercel.app",
+    "FIREBASE_DB_URL": "https://dcfysc-default-rtdb.firebaseio.com"
   },
   "triggers": {
     "crons": ["0 */6 * * *"]
