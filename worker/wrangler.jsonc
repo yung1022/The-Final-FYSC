@@ -10,6 +10,6 @@
     "FRONTEND_ORIGIN": "https://the-final-fysc.vercel.app"
   },
   "triggers": {
-    "crons": ["0 */6 *"]
+    "crons": ["0 */6 * * *"]
   }
 }
