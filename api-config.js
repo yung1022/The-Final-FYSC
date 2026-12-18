@@ -1,7 +1,7 @@
 // Keep the frontend on its local host and route API requests to Cloudflare.
 // OAuth links use the Worker too, while returnTo points back to this frontend.
 (function () {
-  var workerOrigin = 'https://https://the-final-fysc-api.curtisyung1022.workers.dev';
+  var workerOrigin = 'https://the-final-fysc-api.curtisyung1022.workers.dev';
   window.FYSC_API_URL = function (path) {
     var rawPath = String(path || '').replace(/^\/+/, '');
     var apiPath = rawPath.startsWith('api/') ? '/' + rawPath : '/api/' + rawPath;

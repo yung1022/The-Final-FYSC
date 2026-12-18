@@ -3,11 +3,11 @@
     "beforeFiles": [
       {
         "source": "/api",
-        "destination": "https://https://the-final-fysc-api.curtisyung1022.workers.dev/api"
+        "destination": "https://the-final-fysc-api.curtisyung1022.workers.dev/api"
       },
       {
         "source": "/api/:path*",
-        "destination": "https://https://the-final-fysc-api.curtisyung1022.workers.dev/api/:path*"
+        "destination": "https://the-final-fysc-api.curtisyung1022.workers.dev/api/:path*"
       }
     ]
   }
