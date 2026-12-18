@@ -1,11 +1,15 @@
-// Route every browser API request directly to the Cloudflare Worker. The
-// same URL is used for API links such as OAuth redirects.
+// Keep the frontend on its local host and route API requests to Cloudflare.
+// OAuth links use the Worker too, while returnTo points back to this frontend.
 (function () {
-  var workerOrigin = 'https://the-final-fysc-api.workers.dev';
+  var workerOrigin = 'https://https://the-final-fysc-api.curtisyung1022.workers.dev';
   window.FYSC_API_URL = function (path) {
     var rawPath = String(path || '').replace(/^\/+/, '');
     var apiPath = rawPath.startsWith('api/') ? '/' + rawPath : '/api/' + rawPath;
-    return workerOrigin + apiPath;
+    var url = new URL(workerOrigin + apiPath);
+    if (url.pathname === '/api/discord/login') {
+      url.searchParams.set('returnTo', window.location.pathname + window.location.search);
+    }
+    return url.toString();
   };
 
   // Keep even legacy fetch('/api/...') calls on the Worker, rather than falling
@@ -21,6 +25,11 @@
     // Redirect every /api request, even if a caller explicitly uses a Vercel
     // or other origin URL, so API traffic can never reach a Vercel function.
     var workerUrl = workerOrigin + requestUrl.pathname + requestUrl.search;
+    if (requestUrl.pathname === '/api/discord/login' && requestUrl.origin !== workerOrigin) {
+      var loginUrl = new URL(workerUrl);
+      loginUrl.searchParams.set('returnTo', window.location.pathname + window.location.search);
+      workerUrl = loginUrl.toString();
+    }
     return nativeFetch(input instanceof Request ? new Request(workerUrl, input) : workerUrl, options);
   };
 

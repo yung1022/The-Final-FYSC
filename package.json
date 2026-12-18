@@ -4,7 +4,7 @@
   "private": true,
   "main": "api/leaderboard.js",
   "scripts": {
-    "start": "node api/leaderboard.js",
+    "start": "npx serve .",
     "worker:dev": "npm --prefix worker run dev",
     "worker:deploy": "npm --prefix worker run deploy",
     "worker:types": "npm --prefix worker run typecheck"
