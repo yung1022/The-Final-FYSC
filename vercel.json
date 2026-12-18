@@ -1,8 +1,14 @@
 {
-	"crons": [
-		{
-			"path": "/api/leaderboard/weather?refresh=forecast",
-			"schedule": "0 */6 * * *"
-		}
-	]
+  "rewrites": {
+    "beforeFiles": [
+      {
+        "source": "/api",
+        "destination": "https://the-final-fysc-api.workers.dev/api"
+      },
+      {
+        "source": "/api/:path*",
+        "destination": "https://the-final-fysc-api.workers.dev/api/:path*"
+      }
+    ]
+  }
 }

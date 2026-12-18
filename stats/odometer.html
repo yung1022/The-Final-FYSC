@@ -50,6 +50,7 @@
     </main>
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/odometer.js/0.4.8/odometer.min.js"></script>
+    <script src="/api-config.js"></script>
     <script>
       const params = new URLSearchParams(location.search);
       let odometer = null;
@@ -92,7 +93,7 @@
         const queryUserId = params.get('userId');
         if (queryUserId) return queryUserId;
         try {
-          const session = await fetch('/api/discord/me', { credentials:'same-origin', cache:'no-store' });
+          const session = await window.FYSC_FETCH('/api/discord/me', { cache:'no-store' });
           if (session.ok) {
             const data = await session.json();
             return data?.session?.discordUserId || null;
@@ -113,8 +114,8 @@
           }
 
           const [entryResponse, leaderboardResponse] = await Promise.all([
-            fetch(`/api/leaderboard/${encodeURIComponent(userId)}`, { cache:'no-store', credentials:'same-origin' }),
-            fetch('/api/leaderboard', { cache:'no-store', credentials:'same-origin' })
+            window.FYSC_FETCH(`/api/leaderboard/${encodeURIComponent(userId)}`, { cache:'no-store' }),
+            window.FYSC_FETCH('/api/leaderboard', { cache:'no-store' })
           ]);
           if (!entryResponse.ok) throw new Error(`User API returned HTTP ${entryResponse.status}`);
           if (!leaderboardResponse.ok) throw new Error(`Leaderboard API returned HTTP ${leaderboardResponse.status}`);

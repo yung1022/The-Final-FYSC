@@ -54,6 +54,7 @@
       <p id="status" class="status">Loading global data...</p>
     </main>
 
+    <script src="/api-config.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/odometer.js/0.4.8/odometer.min.js"></script>
     <script>
       const statusEl = document.getElementById('status');
@@ -86,7 +87,7 @@
 
       async function load() {
         try {
-          const response = await fetch('/api/leaderboard', { cache: 'no-store', credentials: 'same-origin' });
+          const response = await (window.FYSC_FETCH ? window.FYSC_FETCH('/api/leaderboard', { cache: 'no-store' }) : fetch(window.FYSC_API_URL('/api/leaderboard'), { cache: 'no-store' }));
           if (!response.ok) throw new Error(`API returned HTTP ${response.status}`);
           const entries = await response.json();
           const list = Array.isArray(entries) ? entries : [];

@@ -1,6 +1,5 @@
 // Vercel serves the frontend while the Worker owns all API endpoints.
-const DEFAULT_API_URL = window.LEADERBOARD_API_URL
-  || (window.FYSC_API_URL ? window.FYSC_API_URL('/api/leaderboard/top50') : '/api/leaderboard/top50');
+const DEFAULT_API_URL = window.FYSC_API_URL('/api/leaderboard/top50');
 
 const offlineGrowth = window.OfflineGrowth;
 const battleBoard = window.BattleBoard;
@@ -584,7 +583,7 @@ function showError(msg){
 }
 
 async function fetchLeaderboardData(){
-  const res = await fetch(DEFAULT_API_URL, { cache: 'no-store', credentials: 'include' });
+  const res = await window.FYSC_FETCH('/api/leaderboard/top50', { cache: 'no-store' });
   if (!res.ok) {
     throw new Error(`API returned HTTP ${res.status}`);
   }

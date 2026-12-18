@@ -1,9 +1,12 @@
 const {
   clearCookie,
   clearRedirectCookie,
+  getSessionExchangeToken,
   getRedirectFromRequest,
+  getReturnToFromRequest,
   getStateFromRequest,
   setSessionCookie,
+  FRONTEND_ORIGIN,
 } = require('../lib/discord-auth');
 
 module.exports = async function handler(req, res) {
@@ -81,6 +84,19 @@ module.exports = async function handler(req, res) {
       clearRedirectCookie(req),
       setSessionCookie(session, req.env?.DISCORD_SESSION_SECRET, req),
     ];
+
+    const frontendOrigin = FRONTEND_ORIGIN();
+    if (frontendOrigin && redirectTarget !== 'market') {
+      const token = getSessionExchangeToken(session, req.env?.DISCORD_SESSION_SECRET);
+      const returnTo = getReturnToFromRequest(req);
+      const fragment = new URLSearchParams({ fysc_session: token, returnTo });
+      res.writeHead(302, {
+        Location: `${frontendOrigin}${returnTo}#${fragment.toString()}`,
+        'Set-Cookie': [...cookies.slice(0, 2), clearCookie('discord_oauth_return_to', req)],
+      });
+      res.end();
+      return;
+    }
 
     if (redirectTarget === 'market') {
       const params = new URLSearchParams({

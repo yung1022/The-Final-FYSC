@@ -7,6 +7,8 @@ const isHttpsLike = (req) => Boolean(
   process.env.NODE_ENV === 'production'
 );
 
+const FRONTEND_ORIGIN = () => String(process.env.FRONTEND_ORIGIN || '').replace(/\/$/, '');
+
 function base64UrlEncode(value) {
   return Buffer.from(value).toString('base64url');
 }
@@ -90,6 +92,8 @@ function setCookie(name, value, options = {}) {
 
 
 function getSessionFromRequest(req) {
+  const bearer = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || '');
+  if (bearer) return deserializeSession(bearer[1], req.env?.DISCORD_SESSION_SECRET);
   const cookies = parseCookies(req.headers.cookie || '');
   const raw = cookies.discord_session;
   return deserializeSession(raw, req.env?.DISCORD_SESSION_SECRET);
@@ -107,10 +111,25 @@ function requireDiscordSession(req) {
 }
 
 function setSessionCookie(session, secret, req) {
-  const payload = base64UrlEncode(JSON.stringify(session));
-  const value = `${payload}.${signValueWithSecret(payload, secret)}`;
+  const value = serializeSignedSession(session, secret);
   const secure = isHttpsLike(req);
   return setCookie('discord_session', value, { secure });
+}
+
+function serializeSignedSession(session, secret) {
+  const payload = base64UrlEncode(JSON.stringify(session));
+  return `${payload}.${signValueWithSecret(payload, secret)}`;
+}
+
+function getSessionExchangeToken(session, secret, expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000) {
+  return serializeSignedSession({ ...session, exchangeExpiresAt: expiresAt }, secret);
+}
+
+function consumeSessionExchangeToken(token, secret) {
+  const session = deserializeSession(token, secret);
+  if (!session || !Number.isFinite(Number(session.exchangeExpiresAt)) || Date.now() > Number(session.exchangeExpiresAt)) return null;
+  const { exchangeExpiresAt, ...userSession } = session;
+  return userSession;
 }
 
 function setStateCookieForRequest(value, req) {
@@ -122,6 +141,16 @@ function setRedirectCookieForRequest(value, req) {
     secure: isHttpsLike(req),
     maxAge: 60 * 5,
   });
+}
+
+function setReturnToCookie(value, req) {
+  const returnTo = String(value || '/connect/');
+  const safeReturnTo = returnTo.startsWith('/') && !returnTo.startsWith('//') ? returnTo : '/connect/';
+  return setCookie('discord_oauth_return_to', safeReturnTo, { secure: isHttpsLike(req), maxAge: 60 * 5 });
+}
+
+function getReturnToFromRequest(req) {
+  return parseCookies(req.headers.cookie || '').discord_oauth_return_to || '/connect/';
 }
 
 function setStateCookie(value, req) {
@@ -179,6 +208,8 @@ module.exports = {
   setSessionCookie,
   setStateCookie,
   setRedirectCookie,
+  setReturnToCookie,
+  getReturnToFromRequest,
   getStateFromRequest,
   getRedirectFromRequest,
   clearRedirectCookie,
@@ -187,4 +218,7 @@ module.exports = {
   normalizeConnectId,
   serializeSession,
   deserializeSession,
+  getSessionExchangeToken,
+  consumeSessionExchangeToken,
+  FRONTEND_ORIGIN,
 };

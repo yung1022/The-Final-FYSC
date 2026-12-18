@@ -103,8 +103,12 @@
 
     </main>
 
+    <script src="/api-config.js"></script>
     <script>
+      const apiUrl = (path) => window.FYSC_API_URL(path);
+      const apiFetch = (path, options) => window.FYSC_FETCH(path, options);
       const discordButton = document.getElementById('discord-button');
+      const loginUrl = () => apiUrl('/api/discord/login?returnTo=' + encodeURIComponent('/connect/'));
       const result = document.getElementById('result');
       const status = document.getElementById('status');
 
@@ -123,7 +127,7 @@
 
       async function loadSession() {
         try {
-          const response = await fetch('/api/discord/me', { credentials: 'same-origin' });
+          const response = await apiFetch('/api/discord/me', { credentials: 'omit' });
           if (!response.ok) {
             session = null;
             updateUI();
@@ -143,7 +147,7 @@
 
       discordButton.addEventListener('click', async () => {
         if (!session || !session.discordUserId) {
-          window.location.href = '/api/discord/login';
+          window.location.href = loginUrl();
           return;
         }
 
@@ -151,9 +155,9 @@
           result.classList.add('visible');
           result.innerHTML = '<div class="success">Generating connect code…</div>';
 
-          const response = await fetch('/api/connect/generate', {
+          const response = await apiFetch('/api/connect/generate', {
             method: 'POST',
-            credentials: 'same-origin',
+            credentials: 'omit',
           });
 
           const data = await response.json();

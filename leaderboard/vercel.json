@@ -1,7 +1,15 @@
 {
   "version": 2,
-  "rewrites": [
-    { "source": "/api/leaderboard", "destination": "/api/leaderboard" },
-    { "source": "/api/leaderboard/top50", "destination": "/api/leaderboard" }
-  ]
+  "rewrites": {
+    "beforeFiles": [
+      {
+        "source": "/api",
+        "destination": "https://the-final-fysc-api.workers.dev/api"
+      },
+      {
+        "source": "/api/:path*",
+        "destination": "https://the-final-fysc-api.workers.dev/api/:path*"
+      }
+    ]
+  }
 }

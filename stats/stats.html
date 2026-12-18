@@ -113,10 +113,13 @@
       <div id="content"></div>
     </main>
 
+    <script src="/api-config.js"></script>
     <script>
+      const apiFetch = (path, options) => window.FYSC_FETCH(path, options);
       const statusEl = document.getElementById('status');
       const contentEl = document.getElementById('content');
       const loginButton = document.getElementById('login-button');
+      const loginUrl = () => window.FYSC_API_URL('/api/discord/login?returnTo=' + encodeURIComponent('/stats/stats.html'));
 
       function offlineGrowthFor(entry) {
         const growth = Number(entry?.growth ?? 0);
@@ -144,7 +147,7 @@
           loginButton.hidden = false;
           contentEl.innerHTML = '<div class="summary error">Sign in with Discord to view your stat history.</div>';
           loginButton.onclick = () => {
-            window.location.href = '/api/discord/login';
+            window.location.href = loginUrl();
           };
           return;
         }
@@ -204,7 +207,7 @@
 
       async function load() {
         try {
-          const response = await fetch('/api/discord/me', { credentials: 'same-origin' });
+          const response = await apiFetch('/api/discord/me', { credentials: 'omit' });
           if (!response.ok) {
             render(null);
             return;

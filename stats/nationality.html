@@ -55,7 +55,7 @@
     <main class="shell">
       <header>
         <div><span class="eyebrow">Community groups</span><h1>Nationalities</h1></div>
-        <nav><a href="/api/discord/login">Connect Discord</a><a href="/stats">Stats</a><a href="/stats/weather.html">Weather</a><a href="/stats/users.html">Users</a><a href="/stats/battles.html">Battles</a><a href="/stats/global.html">Global</a></nav>
+        <nav><a id="discord-login" href="#">Connect Discord</a><a href="/stats">Stats</a><a href="/stats/weather.html">Weather</a><a href="/stats/users.html">Users</a><a href="/stats/battles.html">Battles</a><a href="/stats/global.html">Global</a></nav>
       </header>
       <p id="status" class="status">Loading nationality data...</p>
       <div class="sample-switcher">
@@ -96,7 +96,10 @@
       </div>
     </main>
 
+    <script src="/api-config.js"></script>
     <script>
+      const apiFetch = (path, options) => window.FYSC_FETCH(path, options);
+      document.getElementById('discord-login').href = window.FYSC_API_URL('/api/discord/login?returnTo=' + encodeURIComponent('/stats/nationality.html'));
       const statusEl = document.getElementById('status');
       const noticeEl = document.getElementById('notice');
       const nationList = document.getElementById('nations');
@@ -110,9 +113,9 @@
         busy = true;
         noticeEl.textContent = '';
         try {
-          const response = await fetch('/api/leaderboard/nationality', {
+          const response = await apiFetch('/api/leaderboard/nationality', {
             method:'POST',
-            credentials:'same-origin',
+            credentials:'omit',
             headers:{ 'Content-Type':'application/json' },
             body:JSON.stringify({ action, nationUserId:params.get('nationUserId') || '', ...values }),
           });
@@ -255,7 +258,7 @@
         try {
           const nationUserId = params.get('nationUserId') || '';
           const query = nationUserId ? `?nationUserId=${encodeURIComponent(nationUserId)}` : '';
-          const response = await fetch(`/api/leaderboard/nationality${query}`, { cache:'no-store', credentials:'same-origin' });
+          const response = await apiFetch(`/api/leaderboard/nationality${query}`, { cache:'no-store' });
           const result = await response.json();
           if (!response.ok) throw new Error(result.error || `Request failed (${response.status})`);
           data = result;
@@ -270,7 +273,7 @@
       async function populateSampleUsers() {
         const select = document.getElementById('sample-user');
         try {
-          const response = await fetch('/api/leaderboard', { cache:'no-store' });
+          const response = await apiFetch('/api/leaderboard', { cache:'no-store' });
           const entries = await response.json();
           select.replaceChildren(...(Array.isArray(entries) ? entries.slice(0, 50) : []).map((entry) => {
             const option = document.createElement('option');

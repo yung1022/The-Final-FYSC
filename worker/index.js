@@ -34,6 +34,43 @@ function matchRoute(path) {
     ?? (/^\/api\/yt\/post\/[^/]+$/.test(path) ? api(youtubePost) : null);
 }
 
+async function applyBearerSession(request, env, path) {
+  const authorization = request.headers.get('Authorization') || '';
+  const match = /^Bearer\s+(.+)$/i.exec(authorization);
+  if (!match || !String(path).startsWith('/api/')) return null;
+  const secret = env.DISCORD_SESSION_SECRET;
+  if (!secret) return null;
+
+  const token = match[1];
+  const [payload, signature] = token.split('.');
+  if (!payload || !signature) return null;
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const signatureBytes = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload)));
+  const expected = Array.from(signatureBytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  if (signature.length !== expected.length) return null;
+  let difference = 0;
+  for (let index = 0; index < signature.length; index++) difference |= signature.charCodeAt(index) ^ expected.charCodeAt(index);
+  if (difference !== 0) return null;
+
+  try {
+    const normalized = payload.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = normalized + '='.repeat((4 - normalized.length % 4) % 4);
+    const decoded = atob(padded);
+    const bytes = Uint8Array.from(decoded, (character) => character.charCodeAt(0));
+    const session = JSON.parse(new TextDecoder().decode(bytes));
+    if (!session || !session.discordUserId || Date.now() > Number(session.exchangeExpiresAt || 0)) return null;
+    return {
+      token,
+      discordUserId: String(session.discordUserId),
+      discordUsername: session.discordUsername || null,
+      avatar: session.avatar || null,
+      connectedAt: session.connectedAt || null,
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
 function corsHeaders(request, env) {
   const origin = request.headers.get('Origin');
   const allowed = String(env.CORS_ORIGINS || '')
@@ -46,10 +83,8 @@ function corsHeaders(request, env) {
     'Access-Control-Max-Age': '86400',
     'Vary': 'Origin',
   });
-  if (origin && allowed.includes(origin)) {
-    headers.set('Access-Control-Allow-Origin', origin);
-    headers.set('Access-Control-Allow-Credentials', 'true');
-  }
+  if (origin && (allowed.includes('*') || allowed.includes(origin))) headers.set('Access-Control-Allow-Origin', origin);
+  else if (!origin) headers.set('Access-Control-Allow-Origin', '*');
   return headers;
 }
 
@@ -73,6 +108,31 @@ export default {
 
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: corsHeaders(request, env) });
+    }
+
+    const bearerSession = await applyBearerSession(request, env, path);
+    if (request.method !== 'OPTIONS' && request.headers.has('Authorization') && !bearerSession) {
+      return Response.json({ error: 'Invalid or expired session' }, {
+        status: 401,
+        headers: corsHeaders(request, env),
+      });
+    }
+    if (bearerSession) {
+      if (path === '/api/discord/me' && request.method === 'GET') {
+        const response = new Response(JSON.stringify({ session: bearerSession, stats: null }), {
+          status: 200,
+          headers: corsHeaders(request, env),
+        });
+        response.headers.set('Content-Type', 'application/json');
+        return response;
+      }
+      const headers = new Headers(request.headers);
+      headers.set('Cookie', `discord_session=${encodeURIComponent(bearerSession.token)}`);
+      const authenticated = new Request(request, { headers });
+      const response = await runHandler(handler, authenticated, env, path);
+      const responseHeaders = new Headers(response.headers);
+      for (const [key, value] of corsHeaders(request, env)) responseHeaders.set(key, value);
+      return new Response(response.body, { status: response.status, statusText: response.statusText, headers: responseHeaders });
     }
 
     try {
