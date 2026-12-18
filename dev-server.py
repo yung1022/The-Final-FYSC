@@ -165,7 +165,7 @@ def perturb_forecast(weather, seed):
             day["condition"] = ladder[index]
             day["label"] = "Rain" if day["condition"] == "rain" else {"sunny": "Sunny", "partlyCloudy": "Sunny Periods", "cloudy": "Cloudy"}[day["condition"]]
             is_night = day.get("period") == "night"
-            day["iconCode"] = icon_for(day["condition"], None, is_night) if day["condition"] != "rain" else (80 if is_night else 62)
+            day["iconCode"] = icon_for(day["condition"], None, is_night)
             day["iconUrl"] = f"https://www.hko.gov.hk/images/HKOWxIconOutline/pic{day['iconCode']}.png"
             day["rainChancePct"] = max(0, min(95, day["rainChancePct"] + (15 if day["condition"] == "rain" else -8)))
         day["rainChancePct"] = max(0, min(95, day["rainChancePct"] + round((rng.random() - 0.5) * 8)))
@@ -291,13 +291,12 @@ def moon_night_icon(timestamp):
 
 
 def icon_for(condition, rain_intensity, is_night, timestamp=None):
-    """Official HKO numbering. Day set: 50 Sunny, 52 Sunny Periods, 60 Cloudy,
-    62/63/64 rain, 65 Thunderstorms, 90 Hot. Night set: Fine family 70-75
-    (chosen by lunar month), 76 Mainly Cloudy, 77 Mainly Fine, 80/81/82
-    showers, 65 Thunderstorms, 92 Hot."""
-    rain_codes = {"light": 80, "moderate": 81, "heavy": 82} if is_night else {"light": 62, "moderate": 63, "heavy": 64}
+    """Official HKO numbering. Rain (62/63/64) and Hot (90) use the same ids
+    day and night. Night set: Fine family 70-75 (chosen by lunar month),
+    76 Mainly Cloudy, 77 Mainly Fine."""
+    rain_codes = {"light": 62, "moderate": 63, "heavy": 64}
     condition_codes = (
-        {"sunny": moon_night_icon(timestamp), "partlyCloudy": 77, "cloudy": 76, "snow": 83, "thunderstorm": 65, "blizzard": 83, "heatwave": 92}
+        {"sunny": moon_night_icon(timestamp), "partlyCloudy": 77, "cloudy": 76, "snow": 83, "thunderstorm": 65, "blizzard": 83, "heatwave": 90}
         if is_night else
         {"sunny": 50, "partlyCloudy": 52, "cloudy": 60, "snow": 83, "thunderstorm": 65, "blizzard": 83, "heatwave": 90}
     )
@@ -624,7 +623,7 @@ def _nation_weather_impl(nation, now=None, territory=None, _with_territories=Fal
         rain_intensity = rain_intensity_for_hour(nation_id, hourly, hour) if condition == "rain" else None
         is_night = hour < 6 or hour >= 18
         if condition == "rain":
-            icon_code = ({"light": 80, "moderate": 81, "heavy": 82} if is_night else {"light": 62, "moderate": 63, "heavy": 64})[rain_intensity]
+            icon_code = {"light": 62, "moderate": 63, "heavy": 64}[rain_intensity]
         else:
             icon_code = icon_for(condition, rain_intensity, is_night, timestamp)
         label = f"{rain_intensity.title()} rain" if rain_intensity else {
@@ -658,7 +657,7 @@ def _nation_weather_impl(nation, now=None, territory=None, _with_territories=Fal
     )
     current_rain_intensity = rain_intensity_for_hour(nation_id, daily_profiles[0][1], utc_hour) if current_condition == "rain" else None
     if current_condition == "rain":
-        current_icon_code = {"light": 80, "moderate": 81, "heavy": 82}[current_rain_intensity] if utc_hour < 6 or utc_hour >= 18 else {"light": 62, "moderate": 63, "heavy": 64}[current_rain_intensity]
+        current_icon_code = {"light": 62, "moderate": 63, "heavy": 64}[current_rain_intensity]
     else:
         current_icon_code = icon_for(current_condition, None, utc_hour < 6 or utc_hour >= 18, now)
     current = {

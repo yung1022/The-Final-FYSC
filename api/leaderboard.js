@@ -350,7 +350,7 @@ function perturbForecast(weather, seed) {
         : { sunny: 'Sunny', partlyCloudy: 'Sunny Periods', cloudy: 'Cloudy' }[day.condition];
       const isNight = day.period === 'night';
       day.iconCode = (isNight
-        ? { sunny: moonNightIcon(Date.now()), partlyCloudy: 77, cloudy: 76, rain: 80 }
+        ? { sunny: moonNightIcon(Date.now()), partlyCloudy: 77, cloudy: 76, rain: 62 }
         : { sunny: 50, partlyCloudy: 52, cloudy: 60, rain: 62 })[day.condition];
       day.iconUrl = `https://www.hko.gov.hk/images/HKOWxIconOutline/pic${day.iconCode}.png`;
       day.rainChancePct = Math.max(0, Math.min(95, day.rainChancePct + (day.condition === 'rain' ? 15 : -8)));
