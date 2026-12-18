@@ -22,7 +22,6 @@ module.exports = async function handler(req, res) {
   const redirectUri = process.env.DISCORD_REDIRECT_URI;
   const authRedirect = String(req.query?.authredirect || 'connect');
   const frontendOrigin = FRONTEND_ORIGIN();
-  const returnToCookie = setReturnToCookie(req.query?.returnTo || '/connect/', req);
 
   if (!clientId || !redirectUri) {
     res.writeHead(500);
