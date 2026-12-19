@@ -10,7 +10,10 @@
   var sampleOrigin = null;
   function detectRouting() {
     if (routingReady) return routingReady;
-    routingReady = fetch('/api/sample-probe', { cache: 'no-store' })
+    // IMPORTANT: probe via nativeFetch — calling window.fetch here would
+    // re-enter this shim and recurse until the stack overflows. Absolute
+    // URL so the probe never resolves against a cross-origin input.
+    routingReady = nativeFetch(window.location.origin + '/api/sample-probe', { cache: 'no-store' })
       .then(function (response) {
         if (!response.ok) return null;
         return response.json().catch(function () { return null; });
@@ -41,11 +44,16 @@
       : new URL(String(input), window.location.href);
     var isApiPath = requestUrl.pathname === '/api' || requestUrl.pathname.startsWith('/api/');
     if (!isApiPath) return nativeFetch(input, options);
-    if (input instanceof Request && input.url.indexOf('sample-probe') !== -1) return nativeFetch(input, options);
     // Wait for the async probe, then route: same-origin on the sample host,
     // Worker everywhere else.
     return detectRouting().then(function () {
-      if (sampleOrigin) return nativeFetch(input, options);
+      if (sampleOrigin) {
+        // Sample host: every API request lands here, regardless of which
+        // origin the caller named.
+        if (requestUrl.origin === sampleOrigin) return nativeFetch(input, options);
+        var sampleUrl = sampleOrigin + requestUrl.pathname + requestUrl.search;
+        return nativeFetch(input instanceof Request ? new Request(sampleUrl, input) : sampleUrl, options);
+      }
       var workerUrl = workerOrigin + requestUrl.pathname + requestUrl.search;
       if (requestUrl.pathname === '/api/discord/login' && requestUrl.origin !== workerOrigin) {
         var loginUrl = new URL(workerUrl);
