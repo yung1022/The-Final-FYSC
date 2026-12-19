@@ -62,7 +62,7 @@ SAMPLE_NATIONS = {
     "requests": {},
 }
 SAMPLE_FORECASTS = {}
-SAMPLE_WEATHER_SNAPSHOT_VERSION = 10
+SAMPLE_WEATHER_SNAPSHOT_VERSION = 11
 SAMPLE_COOLDOWN_BYPASS = {"active": False}
 SATELLITE_REFRESH_MS = 10 * 60  # satellite frame cadence, matches the cron
 
@@ -960,6 +960,12 @@ class RepositoryHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         pathname = unquote(urlparse(self.path).path)
+
+        # Sample-only probe: lets api-config.js detect that this origin is the
+        # local sample host and route API calls here instead of the Worker.
+        if pathname == "/api/sample-probe":
+            self.send_json(200, {"sample": True, "host": "dev-server"})
+            return
 
         if pathname == "/api/leaderboard/weather/cooldown":
             self.handle_weather_cooldown()

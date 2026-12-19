@@ -14,7 +14,7 @@ const {
 const FIREBASE_PATH = 'leaderboard';
 const COUNTER_PATH = 'counter';
 const TOP_LIMIT = 50;
-const WEATHER_SNAPSHOT_VERSION = 10;
+const WEATHER_SNAPSHOT_VERSION = 11;
 
 function databaseUrl(path) {
   const base = process.env.FIREBASE_DB_URL?.replace(/\/$/, '');

@@ -2,18 +2,40 @@
 // OAuth links use the Worker too, while returnTo points back to this frontend.
 (function () {
   var workerOrigin = 'https://the-final-fysc-api.curtisyung1022.workers.dev';
+  // The local sample host (dev-server.py) serves its own /api endpoints AND a
+  // sample-only probe the real Worker never serves. Probe once at startup:
+  // if the probe answers, keep every request same-origin so the sample site
+  // uses its own simulated API instead of the production Worker.
+  var sampleOrigin = null;
+  try {
+    nativeProbe();
+  } catch (_) {}
+  function nativeProbe() {
+    // Synchronous XHR is allowed here (classic script, document still loading)
+    // and keeps the routing decision simple for every later fetch.
+    var probe = new XMLHttpRequest();
+    probe.open('GET', '/api/sample-probe', false);
+    try { probe.send(); } catch (_) { return; }
+    if (probe.status === 200) {
+      try {
+        var body = JSON.parse(probe.responseText);
+        if (body && body.sample === true) sampleOrigin = window.location.origin;
+      } catch (_) {}
+    }
+  }
   window.FYSC_API_URL = function (path) {
     var rawPath = String(path || '').replace(/^\/+/, '');
     var apiPath = rawPath.startsWith('api/') ? '/' + rawPath : '/api/' + rawPath;
-    var url = new URL(workerOrigin + apiPath);
-    if (url.pathname === '/api/discord/login') {
+    var origin = sampleOrigin || workerOrigin;
+    var url = new URL(origin + apiPath);
+    if (url.pathname === '/api/discord/login' && origin === workerOrigin) {
       url.searchParams.set('returnTo', window.location.pathname + window.location.search);
     }
     return url.toString();
   };
 
-  // Keep even legacy fetch('/api/...') calls on the Worker, rather than falling
-  // through to a Vercel function or another same-origin API handler.
+  // Keep even legacy fetch('/api/...') calls on the routed origin, rather than
+  // falling through to a Vercel function or another same-origin API handler.
   var nativeFetch = window.fetch.bind(window);
   window.fetch = function (input, options) {
     var requestUrl = input instanceof Request
@@ -21,6 +43,7 @@
       : new URL(String(input), window.location.href);
     var isApiPath = requestUrl.pathname === '/api' || requestUrl.pathname.startsWith('/api/');
     if (!isApiPath) return nativeFetch(input, options);
+    if (sampleOrigin) return nativeFetch(input, options);
 
     // Redirect every /api request, even if a caller explicitly uses a Vercel
     // or other origin URL, so API traffic can never reach a Vercel function.
