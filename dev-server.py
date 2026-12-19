@@ -1293,6 +1293,14 @@ class RepositoryHandler(SimpleHTTPRequestHandler):
 
 if __name__ == "__main__":
     server = ThreadingHTTPServer(("0.0.0.0", PORT), RepositoryHandler)
+    # Serve keep-alive HTTP/1.1 explicitly, and never let a request hang the
+    # handler thread pool: SimpleHTTPRequestHandler on HTTP/1.0 closes each
+    # connection, but a client (or the browser shim) holding a half-open
+    # connection can stall a socket for minutes. A short timeout plus
+    # protocol_version 1.1 keeps keep-alive working without freezes.
+    server.timeout = 30
+    RepositoryHandler.protocol_version = "HTTP/1.1"
+    RepositoryHandler.timeout = 30
     print("Repository hosted at http://localhost:{}/".format(PORT), flush=True)
     print("Leaderboard API available at http://localhost:{}/api/leaderboard".format(PORT), flush=True)
     server.serve_forever()

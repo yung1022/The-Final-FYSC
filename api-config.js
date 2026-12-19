@@ -12,8 +12,10 @@
     if (routingReady) return routingReady;
     // IMPORTANT: probe via nativeFetch — calling window.fetch here would
     // re-enter this shim and recurse until the stack overflows. Absolute
-    // URL so the probe never resolves against a cross-origin input.
-    routingReady = nativeFetch(window.location.origin + '/api/sample-probe', { cache: 'no-store' })
+    // URL so the probe never resolves against a cross-origin input. The
+    // probe races a 1.5s timeout: if the sample host is slow or unreachable
+    // we default to Worker routing instead of stalling every API call.
+    var probe = nativeFetch(window.location.origin + '/api/sample-probe', { cache: 'no-store' })
       .then(function (response) {
         if (!response.ok) return null;
         return response.json().catch(function () { return null; });
@@ -22,6 +24,8 @@
         if (body && body.sample === true) sampleOrigin = window.location.origin;
       })
       .catch(function () { /* not the sample host; keep Worker routing */ });
+    var timeout = new Promise(function (resolve) { setTimeout(resolve, 1500); });
+    routingReady = Promise.race([probe, timeout]);
     return routingReady;
   }
   window.FYSC_API_URL = function (path) {
