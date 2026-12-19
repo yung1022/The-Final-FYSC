@@ -3,25 +3,23 @@
 (function () {
   var workerOrigin = 'https://the-final-fysc-api.curtisyung1022.workers.dev';
   // The local sample host (dev-server.py) serves its own /api endpoints AND a
-  // sample-only probe the real Worker never serves. Probe once at startup:
-  // if the probe answers, keep every request same-origin so the sample site
-  // uses its own simulated API instead of the production Worker.
+  // sample-only probe the real Worker never serves. The probe runs ASYNC (a
+  // synchronous XHR here froze the whole page while the single-threaded dev
+  // server worked), and every API fetch simply waits for the decision first.
+  var routingReady = null;
   var sampleOrigin = null;
-  try {
-    nativeProbe();
-  } catch (_) {}
-  function nativeProbe() {
-    // Synchronous XHR is allowed here (classic script, document still loading)
-    // and keeps the routing decision simple for every later fetch.
-    var probe = new XMLHttpRequest();
-    probe.open('GET', '/api/sample-probe', false);
-    try { probe.send(); } catch (_) { return; }
-    if (probe.status === 200) {
-      try {
-        var body = JSON.parse(probe.responseText);
+  function detectRouting() {
+    if (routingReady) return routingReady;
+    routingReady = fetch('/api/sample-probe', { cache: 'no-store' })
+      .then(function (response) {
+        if (!response.ok) return null;
+        return response.json().catch(function () { return null; });
+      })
+      .then(function (body) {
         if (body && body.sample === true) sampleOrigin = window.location.origin;
-      } catch (_) {}
-    }
+      })
+      .catch(function () { /* not the sample host; keep Worker routing */ });
+    return routingReady;
   }
   window.FYSC_API_URL = function (path) {
     var rawPath = String(path || '').replace(/^\/+/, '');
@@ -43,17 +41,19 @@
       : new URL(String(input), window.location.href);
     var isApiPath = requestUrl.pathname === '/api' || requestUrl.pathname.startsWith('/api/');
     if (!isApiPath) return nativeFetch(input, options);
-    if (sampleOrigin) return nativeFetch(input, options);
-
-    // Redirect every /api request, even if a caller explicitly uses a Vercel
-    // or other origin URL, so API traffic can never reach a Vercel function.
-    var workerUrl = workerOrigin + requestUrl.pathname + requestUrl.search;
-    if (requestUrl.pathname === '/api/discord/login' && requestUrl.origin !== workerOrigin) {
-      var loginUrl = new URL(workerUrl);
-      loginUrl.searchParams.set('returnTo', window.location.pathname + window.location.search);
-      workerUrl = loginUrl.toString();
-    }
-    return nativeFetch(input instanceof Request ? new Request(workerUrl, input) : workerUrl, options);
+    if (input instanceof Request && input.url.indexOf('sample-probe') !== -1) return nativeFetch(input, options);
+    // Wait for the async probe, then route: same-origin on the sample host,
+    // Worker everywhere else.
+    return detectRouting().then(function () {
+      if (sampleOrigin) return nativeFetch(input, options);
+      var workerUrl = workerOrigin + requestUrl.pathname + requestUrl.search;
+      if (requestUrl.pathname === '/api/discord/login' && requestUrl.origin !== workerOrigin) {
+        var loginUrl = new URL(workerUrl);
+        loginUrl.searchParams.set('returnTo', window.location.pathname + window.location.search);
+        workerUrl = loginUrl.toString();
+      }
+      return nativeFetch(input instanceof Request ? new Request(workerUrl, input) : workerUrl, options);
+    });
   };
 
   // OAuth returns with a one-minute signed token in the fragment. Fragments are
