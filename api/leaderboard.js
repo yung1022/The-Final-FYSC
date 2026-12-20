@@ -175,7 +175,7 @@ async function weatherForNation(nation, now = Date.now()) {
     // condition, observation noise and per-hour wobble — and only adopt the
     // snapshot's multi-day timeline. Serving the snapshot's `current` verbatim
     // froze the hourly noise: the reading never moved between cron refreshes.
-    return {
+    const merged = {
       ...generated,
       currentGeneratedAt: snapshot.currentGeneratedAt || snapshot.generatedAt,
       forecastGeneratedAt: snapshot.generatedAt,
@@ -194,6 +194,11 @@ async function weatherForNation(nation, now = Date.now()) {
       alerts: snapshot.alerts,
       current: { ...generated.current },
     };
+    // The hourly strip above carries the live observation offset, so the
+    // daily cards must be re-quoted against the offset strip — otherwise the
+    // card high drifts away from the strip's visible maximum.
+    syncDailyHighsWithHourly(merged);
+    return merged;
   }
   return generated;
 }
@@ -382,10 +387,42 @@ function perturbForecast(weather, seed) {
   for (const point of weather.hourlyForecast || []) {
     point.temperatureC += Math.round(random.gaussian(0, 0.4));
     point.rainChancePct = clampIndex(point.rainChancePct + Math.round(random.gaussian(0, 2)), 0, 95);
+    // Hourly condition drift: ~15% of hours shift one step along the
+    // wet/dry ladder, and the icon + label follow so the displayed weather
+    // image actually changes between refreshes.
+    if (random() < 0.15 && ['sunny', 'partlyCloudy', 'cloudy'].includes(point.condition)) {
+      const drift = random() < 0.5 ? -1 : 1;
+      const newIndex = clampIndex(ladder.indexOf(point.condition) + drift, 0, ladder.length - 1);
+      point.condition = ladder[newIndex];
+      point.label = point.condition === 'rain' ? 'Rain'
+        : { sunny: 'Sunny', partlyCloudy: 'Sunny Periods', cloudy: 'Cloudy' }[point.condition];
+      const isNightPoint = point.period === 'night';
+      point.iconCode = (isNightPoint
+        ? { sunny: moonNightIcon(Date.now()), partlyCloudy: 77, cloudy: 76, rain: 62 }
+        : { sunny: 50, partlyCloudy: 52, cloudy: 60, rain: 62 })[point.condition];
+      point.iconUrl = `https://www.hko.gov.hk/images/HKOWxIconOutline/pic${point.iconCode}.png`;
+      point.perturbedFrom = point.condition;
+    }
   }
   const current = weather.current;
   if (current) {
     current.temperatureC = Math.round(current.temperatureC + random.gaussian(0, 0.5));
+  }
+  // The daily cards and hourly points were perturbed independently above, so
+  // re-quote each day's high as the actual maximum of its SHOWN hourly points.
+  syncDailyHighsWithHourly(weather);
+}
+
+// Recompute every daily card's temperature as the maximum of the hourly
+// points displayed for that day (grouped by dayOffset).
+function syncDailyHighsWithHourly(weather) {
+  const hourly = Array.isArray(weather.hourlyForecast) ? weather.hourlyForecast : [];
+  if (!hourly.length) return;
+  for (const day of weather.forecast || []) {
+    const dayHours = hourly.filter((point) => point.dayOffset === day.dayOffset);
+    if (!dayHours.length) continue;
+    const dayMax = Math.max(...dayHours.map((point) => point.temperatureC));
+    day.temperatureC = dayMax;
   }
 }
 

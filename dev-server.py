@@ -172,6 +172,18 @@ def perturb_forecast(weather, seed):
     for point in weather.get("hourlyForecast", []):
         point["temperatureC"] = point["temperatureC"] + round((rng.random() - 0.5) * 1.2)
         point["rainChancePct"] = max(0, min(95, point["rainChancePct"] + round((rng.random() - 0.5) * 6)))
+        # Hourly condition drift: ~15% of hours shift one step along the
+        # wet/dry ladder, and the icon + label follow so the displayed
+        # weather image actually changes between refreshes.
+        if rng.random() < 0.15 and point.get("condition") in ("sunny", "partlyCloudy", "cloudy"):
+            drift = -1 if rng.random() < 0.5 else 1
+            index = max(0, min(len(ladder) - 1, ladder.index(point["condition"]) + drift))
+            point["condition"] = ladder[index]
+            point["label"] = "Rain" if point["condition"] == "rain" else {"sunny": "Sunny", "partlyCloudy": "Sunny Periods", "cloudy": "Cloudy"}[point["condition"]]
+            is_night = point.get("period") == "night"
+            point["iconCode"] = icon_for(point["condition"], None, is_night)
+            point["iconUrl"] = f"https://www.hko.gov.hk/images/HKOWxIconOutline/pic{point['iconCode']}.png"
+            point["rainChancePct"] = max(0, min(95, point["rainChancePct"] + (15 if point["condition"] == "rain" else -8)))
     current = weather.get("current")
     if current:
         current["temperatureC"] = current["temperatureC"] + round((rng.random() - 0.5) * 1.4)
