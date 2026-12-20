@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const { displayedSubscribers, sortByDisplayedSubscribers } = require('../lib/offline-growth');
-const { getNationWeather, territoriesForNation, moonNightIcon } = require('../lib/nationality-weather');
+const { getNationWeather, territoriesForNation, moonNightIcon, createAdvancedRandom } = require('../lib/nationality-weather');
 const { getSessionFromRequest, requireDiscordSession } = require('./lib/discord-auth');
 const {
   DEFAULT_NATION_ID,
@@ -171,18 +171,44 @@ async function weatherForNation(nation, now = Date.now()) {
       await writeCooldownBypass(null);
       return { ...generated, cooldownBypassed: true };
     }
+    // IMPORTANT: keep the FRESH live observation from `generated` — current
+    // condition, observation noise and per-hour wobble — and only adopt the
+    // snapshot's multi-day timeline. Serving the snapshot's `current` verbatim
+    // froze the hourly noise: the reading never moved between cron refreshes.
     return {
       ...generated,
       currentGeneratedAt: snapshot.currentGeneratedAt || snapshot.generatedAt,
       forecastGeneratedAt: snapshot.generatedAt,
       forecastValidUntil: snapshot.validUntil,
-      current: snapshot.current,
       forecast: snapshot.forecast,
-      hourlyForecast: snapshot.hourlyForecast,
+      // Snapshot curve + live observation noise layered on top, so hourly
+      // readings breathe between refreshes instead of sitting frozen.
+      hourlyForecast: (snapshot.hourlyForecast || []).map((point, index) => {
+        const live = generated.hourlyForecast[index];
+        if (!live) return point;
+        return {
+          ...point,
+          temperatureC: point.temperatureC + (live.temperatureC - Math.round(blendHourlyBaseline(generated, index))),
+        };
+      }),
       alerts: snapshot.alerts,
+      current: { ...generated.current },
     };
   }
   return generated;
+}
+
+// Live hourly points include per-hour observation noise on top of the smooth
+// forecast curve. Recompute the smooth curve for this index so the noise can
+// be transferred onto the snapshot's (perturbed) curve.
+function blendHourlyBaseline(generated, index) {
+  const live = generated.hourlyForecast && generated.hourlyForecast[index];
+  if (!live) return 0;
+  const liveAll = generated.hourlyForecast;
+  // Smooth = 3-point moving average of the live hourly (noise is roughly
+  // zero-mean, so this recovers the underlying curve well enough).
+  const window = [liveAll[index - 1], live, liveAll[index + 1]].filter(Boolean);
+  return window.reduce((sum, point) => sum + point.temperatureC, 0) / window.length;
 }
 
 async function readCounter() {
@@ -328,21 +354,16 @@ function getNationForOwner(state, ownerId) {
 // temperatures shift ±0.8°C, and roughly a third of days drift one
 // condition step. Deterministic per (nation, cycle) so replaying is stable.
 function perturbForecast(weather, seed) {
-  let hash = 2166136261;
-  for (let i = 0; i < seed.length; i += 1) {
-    hash ^= seed.charCodeAt(i);
-    hash = Math.imul(hash, 16777619) >>> 0;
-  }
-  let state = hash >>> 0 || 1;
-  const next = () => {
-    state ^= state << 13; state ^= state >>> 17; state ^= state << 5;
-    return (state >>> 0) / 4294967296;
-  };
+  // Advanced PRNG: sfc32 with cyrb128 seed hashing + Box-Muller Gaussian
+  // noise, instead of the old xorshift — temperatures follow a proper normal
+  // distribution and the long 128-bit state avoids repeat patterns between
+  // nearby refresh cycles.
+  const random = createAdvancedRandom(seed);
   const ladder = ['sunny', 'partlyCloudy', 'cloudy', 'rain'];
   for (const day of weather.forecast || []) {
-    day.temperatureC += Math.round((next() - 0.5) * 1.6 * 10) / 10;
-    if (next() < 0.33 && ['sunny', 'partlyCloudy', 'cloudy'].includes(day.condition)) {
-      const drift = next() < 0.5 ? -1 : 1;
+    day.temperatureC = Math.round((day.temperatureC + random.gaussian(0, 0.5)) * 10) / 10;
+    if (random() < 0.33 && ['sunny', 'partlyCloudy', 'cloudy'].includes(day.condition)) {
+      const drift = random() < 0.5 ? -1 : 1;
       const index = clampIndex(ladder.indexOf(day.condition) + drift, 0, ladder.length - 1);
       const from = day.condition;
       day.condition = ladder[index];
@@ -353,18 +374,18 @@ function perturbForecast(weather, seed) {
         ? { sunny: moonNightIcon(Date.now()), partlyCloudy: 77, cloudy: 76, rain: 62 }
         : { sunny: 50, partlyCloudy: 52, cloudy: 60, rain: 62 })[day.condition];
       day.iconUrl = `https://www.hko.gov.hk/images/HKOWxIconOutline/pic${day.iconCode}.png`;
-      day.rainChancePct = Math.max(0, Math.min(95, day.rainChancePct + (day.condition === 'rain' ? 15 : -8)));
+      day.rainChancePct = clampIndex(day.rainChancePct + (day.condition === 'rain' ? 15 : -8), 0, 95);
       day.perturbedFrom = from;
     }
-    day.rainChancePct = Math.max(0, Math.min(95, day.rainChancePct + Math.round((next() - 0.5) * 8)));
+    day.rainChancePct = clampIndex(day.rainChancePct + Math.round(random.gaussian(0, 2.5)), 0, 95);
   }
   for (const point of weather.hourlyForecast || []) {
-    point.temperatureC += Math.round((next() - 0.5) * 1.2);
-    point.rainChancePct = Math.max(0, Math.min(95, point.rainChancePct + Math.round((next() - 0.5) * 6)));
+    point.temperatureC += Math.round(random.gaussian(0, 0.4));
+    point.rainChancePct = clampIndex(point.rainChancePct + Math.round(random.gaussian(0, 2)), 0, 95);
   }
   const current = weather.current;
   if (current) {
-    current.temperatureC += Math.round((next() - 0.5) * 1.4);
+    current.temperatureC = Math.round(current.temperatureC + random.gaussian(0, 0.5));
   }
 }
 
@@ -648,11 +669,13 @@ module.exports = async function handler(req, res) {
             previous = null;
           }
           const weather = getNationWeather(nation, refreshedAt);
-          // Per-refresh perturbation: each new forecast cycle nudges the
-          // deterministic baseline, so consecutive refreshes visibly adjust
-          // temperatures/conditions by a little instead of repeating.
+          // Per-refresh perturbation. The seed includes the PREVIOUS
+          // snapshot's generatedAt, so every refresh — even several within
+          // the same 6-hour window, even right after a bypass — produces a
+          // different outlook instead of repeating the same numbers.
           const cycle = Math.floor(refreshedAt / (6 * 3600 * 1000));
-          perturbForecast(weather, `${nation.id}|cycle:${cycle}`);
+          const refreshIndex = previous ? Math.floor(Date.parse(previous.generatedAt) / 1000) : 'first';
+          perturbForecast(weather, `${nation.id}|cycle:${cycle}|prev:${refreshIndex}`);
           await writeWeatherForecast(nation.id, weather);
           return {
             nationId: nation.id,
