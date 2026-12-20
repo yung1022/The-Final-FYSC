@@ -304,6 +304,72 @@ def icon_for(condition, rain_intensity, is_night, timestamp=None):
     return code
 
 
+def cyrb128(text):
+    """cyrb128 seed hashing: 4x32-bit words from an arbitrary string."""
+    h1, h2, h3, h4 = 1779033703, 3144134277, 1013904242, 2773480762
+    for ch in text:
+        k = ord(ch)
+        h1 = h2 ^ ((h1 ^ k) * 597399067 & 0xFFFFFFFF)
+        h2 = h3 ^ ((h2 ^ k) * 2869860233 & 0xFFFFFFFF)
+        h3 = h4 ^ ((h3 ^ k) * 951274213 & 0xFFFFFFFF)
+        h4 = h1 ^ ((h4 ^ k) * 2716044179 & 0xFFFFFFFF)
+    h1 = (h3 ^ (h1 >> 18)) * 597399067 & 0xFFFFFFFF
+    h2 = (h4 ^ (h2 >> 22)) * 2869860233 & 0xFFFFFFFF
+    h3 = (h1 ^ (h3 >> 17)) * 951274213 & 0xFFFFFFFF
+    h4 = (h2 ^ (h4 >> 19)) * 2716044179 & 0xFFFFFFFF
+    return [
+        (h1 ^ h2 ^ h3 ^ h4) & 0xFFFFFFFF,
+        (h2 ^ h1) & 0xFFFFFFFF,
+        (h3 ^ h1) & 0xFFFFFFFF,
+        (h4 ^ h1) & 0xFFFFFFFF,
+    ]
+
+
+def create_advanced_random(seed_text):
+    """Canonical sfc32 (small fast counter) PRNG: 128-bit state, long period,
+    strong statistical quality, with a Box-Muller Gaussian helper. Python
+    mirror of the JS implementation in lib/nationality-weather.js."""
+    a, b, c, d = cyrb128(str(seed_text))
+    if d == 0:
+        d = 1
+    state = {"a": a, "b": b, "c": c, "d": d}
+
+    def advance():
+        s = state
+        t = (s["a"] + s["b"]) & 0xFFFFFFFF
+        s["a"] = s["b"] ^ (s["b"] >> 9)
+        s["b"] = (s["c"] + ((s["c"] << 3) & 0xFFFFFFFF)) & 0xFFFFFFFF
+        s["c"] = ((s["c"] << 21) | (s["c"] >> 11)) & 0xFFFFFFFF
+        s["d"] = (s["d"] + 1) & 0xFFFFFFFF
+        t = (t + s["d"]) & 0xFFFFFFFF
+        s["c"] = (s["c"] + t) & 0xFFFFFFFF
+        return t / 4294967296.0
+
+    for _ in range(15):
+        advance()
+
+    def gaussian(mean=0.0, std_dev=1.0):
+        import math as _m
+        u = 0.0
+        v = 0.0
+        while u == 0.0:
+            u = advance()
+        while v == 0.0:
+            v = advance()
+        return mean + std_dev * _m.sqrt(-2 * _m.log(u)) * _m.cos(2 * _m.pi * v)
+
+    rng = advance
+    rng.gaussian = gaussian
+    return rng
+
+
+def daily_high(nation_id, profile):
+    """Day's maximum temperature: diurnal-cycle peak (+3.2 at 15:00) plus a
+    small seeded bump, quoted as the forecast high."""
+    rng = create_advanced_random(f"{nation_id}|daily-high:{profile['date']}")
+    return round(profile["baseTemperature"] + 3.2 + rng.gaussian(0, 0.6))
+
+
 def _smoothstep(t):
     x = max(0.0, min(1.0, t))
     return x * x * (3 - 2 * x)
@@ -588,7 +654,13 @@ def _nation_weather_impl(nation, now=None, territory=None, _with_territories=Fal
         hourly_conditions_by_day.append(hourly_conditions_for_day(nation_id, hourly, profile["condition"]))
         if day_offset >= 9:
             continue
-        forecast.append(weather_at_hour(profile, day_start + day_offset * 86400 + 15 * 3600))
+        day_card = weather_at_hour(profile, day_start + day_offset * 86400 + 15 * 3600)
+        # Daily temperature is the day's HIGH: diurnal peak (+3.2 at 15:00)
+        # plus a small seeded bump, quoted like a real forecast maximum.
+        day_high = daily_high(nation_id, profile)
+        day_card["temperatureC"] = day_high
+        day_card["temperatureHighC"] = day_high
+        forecast.append(day_card)
         if day_offset <= 2:
             for event, probability in profile["eventChances"].items():
                 if probability >= 10:
@@ -1029,10 +1101,38 @@ class RepositoryHandler(SimpleHTTPRequestHandler):
             for nation in nations:
                 previous = SAMPLE_FORECASTS.get(nation["id"])
                 weather = nation_weather(nation, refreshed_at)
-                # Per-refresh perturbation: each new forecast cycle nudges the
-                # deterministic baseline so consecutive refreshes differ.
+                if refresh_mode == "current":
+                    # current-mode: ONLY refresh the live observation. The
+                    # forecast timeline (daily + hourly) stays exactly as the
+                    # last forecast refresh left it.
+                    SAMPLE_FORECASTS[nation["id"]] = {
+                        "version": SAMPLE_WEATHER_SNAPSHOT_VERSION,
+                        "generatedAt": previous["generatedAt"] if previous else weather["generatedAt"],
+                        "validUntil": previous["validUntil"] if previous else weather["forecastValidUntil"],
+                        "forecast": previous["forecast"] if previous else weather["forecast"],
+                        "hourlyForecast": previous["hourlyForecast"] if previous else weather["hourlyForecast"],
+                        "alerts": previous["alerts"] if previous else weather["alerts"],
+                        "current": weather["current"],
+                        "currentGeneratedAt": weather["generatedAt"],
+                    }
+                    results.append({
+                        "nationId": nation["id"],
+                        "nationName": nation["name"],
+                        "mode": refresh_mode,
+                        "previousGeneratedAt": previous["generatedAt"] if previous else None,
+                        "currentConditionChanged": bool(previous and previous.get("current") and previous["current"].get("condition") != weather["current"]["condition"]),
+                        "currentCondition": weather["current"]["condition"],
+                        "summary": "Current weather refreshed (forecast untouched)",
+                        "changed": bool(previous and previous["current"].get("condition") != weather["current"]["condition"]),
+                    })
+                    continue
+                # forecast-mode: refresh the full outlook. Perturbation seed
+                # includes the previous snapshot's generatedAt, so every
+                # refresh differs even within one 6-hour cycle or right after
+                # a bypass.
                 cycle = int(refreshed_at // (6 * 3600))
-                perturb_forecast(weather, f"{nation['id']}|cycle:{cycle}")
+                refresh_index = previous["generatedAt"] if previous else "first"
+                perturb_forecast(weather, f"{nation['id']}|cycle:{cycle}|prev:{refresh_index}")
                 SAMPLE_FORECASTS[nation["id"]] = {
                     "version": SAMPLE_WEATHER_SNAPSHOT_VERSION,
                     "generatedAt": weather["generatedAt"],

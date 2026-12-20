@@ -669,10 +669,36 @@ module.exports = async function handler(req, res) {
             previous = null;
           }
           const weather = getNationWeather(nation, refreshedAt);
-          // Per-refresh perturbation. The seed includes the PREVIOUS
-          // snapshot's generatedAt, so every refresh — even several within
-          // the same 6-hour window, even right after a bypass — produces a
-          // different outlook instead of repeating the same numbers.
+          if (mode === 'current') {
+            // current-mode: ONLY refresh the live observation. The forecast
+            // timeline (daily + hourly) stays exactly as the last forecast
+            // refresh left it.
+            const carried = {
+              version: WEATHER_SNAPSHOT_VERSION,
+              generatedAt: previous ? previous.generatedAt : weather.generatedAt,
+              validUntil: previous ? previous.validUntil : weather.forecastValidUntil,
+              forecast: previous ? previous.forecast : weather.forecast,
+              hourlyForecast: previous ? previous.hourlyForecast : weather.hourlyForecast,
+              alerts: previous ? previous.alerts : weather.alerts,
+              current: weather.current,
+              currentGeneratedAt: weather.generatedAt,
+            };
+            await writeWeatherForecast(nation.id, { ...weather, ...carried });
+            return {
+              nationId: nation.id,
+              nationName: nation.name,
+              mode,
+              previousGeneratedAt: previous ? previous.generatedAt : null,
+              currentConditionChanged: Boolean(previous && previous.current && previous.current.condition !== weather.current.condition),
+              currentCondition: weather.current.condition,
+              summary: 'Current weather refreshed (forecast untouched)',
+              changed: Boolean(previous && previous.current && previous.current.condition !== weather.current.condition),
+            };
+          }
+          // forecast-mode: refresh the full outlook — daily AND hourly. The
+          // perturbation seed includes the previous snapshot's generatedAt,
+          // so every refresh differs even within one 6-hour cycle or right
+          // after a bypass.
           const cycle = Math.floor(refreshedAt / (6 * 3600 * 1000));
           const refreshIndex = previous ? Math.floor(Date.parse(previous.generatedAt) / 1000) : 'first';
           perturbForecast(weather, `${nation.id}|cycle:${cycle}|prev:${refreshIndex}`);
