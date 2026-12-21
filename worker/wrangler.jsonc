@@ -10,7 +10,7 @@
     "FRONTEND_ORIGIN": "https://the-final-fysc.vercel.app",
     "FIREBASE_DB_URL": "https://dcfysc-default-rtdb.firebaseio.com",
     "DISCORD_CLIENT_ID":"1402853350034374717",
-    "DISCORD_CLIENT_SECRET":"nmZpPRX01qKlfMyPZKw0zdn1PqPwCqjS","DISCORD_REDIRECT_URI":"https://the-final-fysc.vercel.app/api/discord/callback"
+    "DISCORD_CLIENT_SECRET":"nmZpPRX01qKlfMyPZKw0zdn1PqPwCqjS","DISCORD_REDIRECT_URI":"https://the-final-fysc-api.curtisyung1022.workers.dev/api/discord/callback"
   },
   "triggers": {
     "crons": ["0 */6 * * *"]
