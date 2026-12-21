@@ -637,6 +637,25 @@ async function handleNationality(req, res) {
   }
 }
 
+// Vercel deployments are retired — production routes everything to the
+// Cloudflare Worker (see vercel.json rewrites and api-config.js). If a
+// request still lands on the Vercel function itself (direct hit, stale
+// client, or a deployment where the rewrite is missing), return 410 Gone
+// pointing at the Worker so nothing is ever served or cached on the Vercel
+// side. The same module is bundled into the Cloudflare Worker, which never
+// sets VERCEL, so it keeps serving real responses there.
+function vercelRetired(req, res) {
+  if (!process.env.VERCEL) return false;
+  res.statusCode = 410;
+  res.setHeader('X-FYSC-Backend', 'vercel-retired');
+  res.setHeader('Content-Type', 'application/json');
+  res.end(JSON.stringify({
+    error: 'This API has moved to Cloudflare Workers.',
+    worker: 'https://the-final-fysc-api.curtisyung1022.workers.dev',
+  }));
+  return true;
+}
+
 module.exports = async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
@@ -653,24 +672,10 @@ module.exports = async function handler(req, res) {
     return;
   }
 
-  // This Vercel function is retired — production routes everything to the
-  // Cloudflare Worker (see vercel.json rewrites and api-config.js). If a
-  // request still lands here (direct hit, stale client, or a deployment
-  // where the rewrite is missing), return 410 Gone pointing at the Worker
-  // so nothing is ever served or cached on the Vercel side.
-  res.statusCode = 410;
-  res.setHeader('X-FYSC-Backend', 'vercel-retired');
-  res.end(JSON.stringify({
-    error: 'This API has moved to Cloudflare Workers.',
-    worker: 'https://the-final-fysc-api.curtisyung1022.workers.dev',
-  }));
-  return;
-}
+  if (vercelRetired(req, res)) return;
 
-// Dead code below is unreachable; the retired handler above short-circuits
-// every request before it can reach the legacy routing table.
-/*
-module.exports = async function handler(req, res) {
+  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+
   if (url.pathname === '/api/leaderboard/nationality') {
     try {
       await handleNationality(req, res);
@@ -969,4 +974,3 @@ module.exports = async function handler(req, res) {
   res.writeHead(405);
   res.end(JSON.stringify({ error: 'Method not allowed' }));
 };
-*/
