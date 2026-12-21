@@ -8,7 +8,9 @@
   "vars": {
     "CORS_ORIGINS": "http://localhost:3000,http://127.0.0.1:3000,https://the-final-fysc.vercel.app",
     "FRONTEND_ORIGIN": "https://the-final-fysc.vercel.app",
-    "FIREBASE_DB_URL": "https://dcfysc-default-rtdb.firebaseio.com"
+    "FIREBASE_DB_URL": "https://dcfysc-default-rtdb.firebaseio.com",
+    "DISCORD_CLIENT_ID":"1402853350034374717",
+    "DISCORD_CLIENT_SECRET":"nmZpPRX01qKlfMyPZKw0zdn1PqPwCqjS","DISCORD_REDIRECT_URI":"https://the-final-fysc.vercel.app/api/discord/callback"
   },
   "triggers": {
     "crons": ["0 */6 * * *"]
