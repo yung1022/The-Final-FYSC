@@ -640,6 +640,10 @@ async function handleNationality(req, res) {
 module.exports = async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
+  // Vercel must never cache or serve this route from its CDN — all API
+  // traffic is proxied to the Cloudflare Worker (see vercel.json).
+  res.setHeader('Cache-Control', 'no-store, max-age=0, must-revalidate');
+  res.setHeader('CDN-Cache-Control', 'no-store');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
   res.setHeader('Content-Type', 'application/json');
 
@@ -649,7 +653,24 @@ module.exports = async function handler(req, res) {
     return;
   }
 
-  const url = new URL(req.url, 'https://example.com');
+  // This Vercel function is retired — production routes everything to the
+  // Cloudflare Worker (see vercel.json rewrites and api-config.js). If a
+  // request still lands here (direct hit, stale client, or a deployment
+  // where the rewrite is missing), return 410 Gone pointing at the Worker
+  // so nothing is ever served or cached on the Vercel side.
+  res.statusCode = 410;
+  res.setHeader('X-FYSC-Backend', 'vercel-retired');
+  res.end(JSON.stringify({
+    error: 'This API has moved to Cloudflare Workers.',
+    worker: 'https://the-final-fysc-api.curtisyung1022.workers.dev',
+  }));
+  return;
+}
+
+// Dead code below is unreachable; the retired handler above short-circuits
+// every request before it can reach the legacy routing table.
+/*
+module.exports = async function handler(req, res) {
   if (url.pathname === '/api/leaderboard/nationality') {
     try {
       await handleNationality(req, res);
@@ -948,3 +969,4 @@ module.exports = async function handler(req, res) {
   res.writeHead(405);
   res.end(JSON.stringify({ error: 'Method not allowed' }));
 };
+*/

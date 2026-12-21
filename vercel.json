@@ -1,12 +1,21 @@
 {
   "rewrites": [
     {
-      "source": "/api",
-      "destination": "https://the-final-fysc-api.curtisyung1022.workers.dev/api"
+      "source": "/api/:path*",
+      "destination": "/api/[[...path]]"
     },
     {
+      "source": "/api",
+      "destination": "/api/[[...path]]"
+    }
+  ],
+  "headers": [
+    {
       "source": "/api/:path*",
-      "destination": "https://the-final-fysc-api.curtisyung1022.workers.dev/api/:path*"
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store, max-age=0, must-revalidate" },
+        { "key": "CDN-Cache-Control", "value": "no-store" }
+      ]
     }
   ]
 }

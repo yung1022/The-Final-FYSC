@@ -1,10 +1,10 @@
-import leaderboard from '../api/leaderboard.js';
-import connect from '../api/connect/[connectId].js';
-import generateConnectCode from '../api/connect/generate.js';
-import discordLogin from '../api/discord/login.js';
-import discordCallback from '../api/discord/callback.js';
-import discordMe from '../api/discord/me.js';
-import youtubePost from '../api/yt/post/[channelId].js';
+import leaderboard from '../server-handlers/leaderboard.js';
+import connect from '../server-handlers/connect/[connectId].js';
+import generateConnectCode from '../server-handlers/connect/generate.js';
+import discordLogin from '../server-handlers/discord/login.js';
+import discordCallback from '../server-handlers/discord/callback.js';
+import discordMe from '../server-handlers/discord/me.js';
+import youtubePost from '../server-handlers/yt/post/[channelId].js';
 import { runHandler } from './node-handler.js';
 
 // Vercel route files are CommonJS modules; under nodejs_compat their require
