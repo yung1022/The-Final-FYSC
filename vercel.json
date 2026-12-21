@@ -2,11 +2,11 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "/api/[[...path]]"
+      "destination": "https://the-final-fysc-api.curtisyung1022.workers.dev/api/:path*"
     },
     {
       "source": "/api",
-      "destination": "/api/[[...path]]"
+      "destination": "https://the-final-fysc-api.curtisyung1022.workers.dev/api"
     }
   ],
   "headers": [
