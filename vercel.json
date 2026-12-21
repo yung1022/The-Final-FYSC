@@ -1,14 +1,12 @@
 {
-  "rewrites": {
-    "beforeFiles": [
-      {
-        "source": "/api",
-        "destination": "https://the-final-fysc-api.curtisyung1022.workers.dev/api"
-      },
-      {
-        "source": "/api/:path*",
-        "destination": "https://the-final-fysc-api.curtisyung1022.workers.dev/api/:path*"
-      }
-    ]
-  }
+  "rewrites": [
+    {
+      "source": "/api",
+      "destination": "https://the-final-fysc-api.curtisyung1022.workers.dev/api"
+    },
+    {
+      "source": "/api/:path*",
+      "destination": "https://the-final-fysc-api.curtisyung1022.workers.dev/api/:path*"
+    }
+  ]
 }
