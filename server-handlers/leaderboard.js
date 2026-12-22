@@ -133,6 +133,7 @@ function describeForecastChange(previous, next) {
 
 async function readWeatherForecast(nationId) {
   const response = await fetch(weatherForecastUrl(nationId));
+  if (response.status === 404) return null;
   if (!response.ok) throw new Error(`Weather forecast read failed with HTTP ${response.status}`);
   return response.json();
 }
@@ -142,13 +143,14 @@ async function writeWeatherForecast(nationId, weather) {
     nationId,
     nationName: weather.nationName,
     version: WEATHER_SNAPSHOT_VERSION,
-    generatedAt: weather.generatedAt,
-    validUntil: weather.forecastValidUntil,
+    generatedAt: weather.forecastGeneratedAt || weather.generatedAt,
+    validUntil: weather.forecastValidUntil || weather.validUntil,
     forecast: weather.forecast,
     hourlyForecast: weather.hourlyForecast,
     alerts: weather.alerts,
     current: weather.current,
-    currentGeneratedAt: weather.generatedAt,
+    territories: weather.territories,
+    currentGeneratedAt: weather.currentGeneratedAt || weather.generatedAt,
   };
   const response = await fetch(weatherForecastUrl(nationId), {
     method: 'PUT',
@@ -160,55 +162,60 @@ async function writeWeatherForecast(nationId, weather) {
 }
 
 async function weatherForNation(nation, now = Date.now()) {
-  const generated = getNationWeather(nation, now);
-  const snapshot = await readWeatherForecast(nation.id);
-  const snapshotUsable = snapshot && snapshot.version === WEATHER_SNAPSHOT_VERSION && Date.parse(snapshot.validUntil) > now;
-  if (snapshotUsable) {
-    // A one-time cooldown bypass ignores the cached snapshot once, serving a
-    // freshly generated forecast, then the bypass is consumed.
-    const bypass = await readCooldownBypass();
-    if (bypass && bypass.active) {
-      await writeCooldownBypass(null);
-      return { ...generated, cooldownBypassed: true };
-    }
-    // IMPORTANT: keep the FRESH live observation from `generated` — current
-    // condition, observation noise and per-hour wobble — and only adopt the
-    // snapshot's multi-day timeline. Serving the snapshot's `current` verbatim
-    // froze the hourly noise: the reading never moved between cron refreshes.
-    const merged = {
-      ...generated,
-      currentGeneratedAt: snapshot.currentGeneratedAt || snapshot.generatedAt,
-      forecastGeneratedAt: snapshot.generatedAt,
-      forecastValidUntil: snapshot.validUntil,
-      forecast: snapshot.forecast,
-      // Snapshot curve + live observation noise layered on top, so hourly
-      // readings breathe between refreshes instead of sitting frozen.
-      hourlyForecast: (snapshot.hourlyForecast || []).map((point, index) => {
-        const live = generated.hourlyForecast[index];
-        if (!live) return point;
-        return {
-          ...point,
-          temperatureC: point.temperatureC + (live.temperatureC - Math.round(blendHourlyBaseline(generated, index))),
-        };
-      }),
-      alerts: snapshot.alerts,
-      current: { ...generated.current },
-    };
-    // The hourly strip above carries the live observation offset, so the
-    // daily cards must be re-quoted against the offset strip — otherwise the
-    // card high drifts away from the strip's visible maximum.
-    syncDailyHighsWithHourly(merged);
-    return merged;
+  let snapshot;
+  try {
+    snapshot = await readWeatherForecast(nation.id);
+  } catch (error) {
+    throw new Error(`Saved weather is unavailable: ${error.message}`);
   }
-  return generated;
+  if (!snapshot || snapshot.version !== WEATHER_SNAPSHOT_VERSION || !snapshot.current) {
+    throw new Error('No saved current weather. Run the weather refresh API first.');
+  }
+
+  const currentGeneratedAt = snapshot.currentGeneratedAt || snapshot.generatedAt;
+  const observationTime = Date.parse(currentGeneratedAt);
+  if (!Number.isFinite(observationTime)) {
+    throw new Error('Saved current weather has an invalid timestamp. Run the weather refresh API again.');
+  }
+
+  // Rebuild only the forecast view at request time. The current observation
+  // and territory conditions always come from the last explicit refresh.
+  const generated = getNationWeather(nation, now);
+  const observation = getNationWeather(nation, observationTime);
+  const current = snapshot.current;
+  const territories = Array.isArray(snapshot.territories) && snapshot.territories.length
+    ? snapshot.territories
+    : attachTerritories(nation, { ...observation, current, currentGeneratedAt }, observationTime).territories;
+  const snapshotUsable = Date.parse(snapshot.validUntil) > now;
+  const merged = {
+    ...generated,
+    generatedAt: currentGeneratedAt,
+    currentGeneratedAt,
+    current,
+    territories,
+    forecastGeneratedAt: snapshot.generatedAt,
+    forecastValidUntil: snapshot.validUntil,
+    validUntil: snapshotUsable ? snapshot.validUntil : generated.validUntil,
+  };
+  if (snapshotUsable) {
+    merged.forecast = snapshot.forecast;
+    merged.hourlyForecast = snapshot.hourlyForecast || generated.hourlyForecast;
+    merged.alerts = snapshot.alerts || generated.alerts;
+    syncDailyHighsWithHourly(merged);
+  }
+  return merged;
 }
 
-function attachTerritories(nation, weather, now = Date.now()) {
+function attachTerritories(nation, weather, now) {
+  if (Array.isArray(weather.territories) && weather.territories.length) return weather;
+  const observationTime = Number.isFinite(now)
+    ? now
+    : Date.parse(weather.currentGeneratedAt || weather.generatedAt) || Date.now();
   return {
     ...weather,
     territories: territoriesForNation(nation).map((territory) => ({
       ...territory,
-      weather: territoryCurrent(nation, territory, now, weather).weather,
+      weather: territoryCurrent(nation, territory, observationTime, weather).weather,
     })),
   };
 }
@@ -666,7 +673,7 @@ function vercelRetired(req, res) {
   return true;
 }
 
-module.exports = async function handler(req, res) {
+async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
   // Vercel must never cache or serve this route from its CDN — all API
@@ -743,17 +750,23 @@ module.exports = async function handler(req, res) {
           }
           const weather = getNationWeather(nation, refreshedAt);
           if (mode === 'current') {
+            weather.currentGeneratedAt = weather.generatedAt;
+            weather.forecastGeneratedAt = previous ? previous.generatedAt : weather.generatedAt;
+            weather.forecastValidUntil = previous ? previous.validUntil : weather.forecastValidUntil;
             // current-mode: ONLY refresh the live observation. The forecast
             // timeline (daily + hourly) stays exactly as the last forecast
-            // refresh left it.
+            // refresh left it. Territory conditions use this same observation.
+            const refreshedTerritories = attachTerritories(nation, weather, refreshedAt).territories;
             const carried = {
               version: WEATHER_SNAPSHOT_VERSION,
               generatedAt: previous ? previous.generatedAt : weather.generatedAt,
-              validUntil: previous ? previous.validUntil : weather.forecastValidUntil,
+              forecastGeneratedAt: previous ? previous.generatedAt : weather.generatedAt,
+              forecastValidUntil: previous ? previous.validUntil : weather.forecastValidUntil,
               forecast: previous ? previous.forecast : weather.forecast,
               hourlyForecast: previous ? previous.hourlyForecast : weather.hourlyForecast,
               alerts: previous ? previous.alerts : weather.alerts,
               current: weather.current,
+              territories: refreshedTerritories,
               currentGeneratedAt: weather.generatedAt,
             };
             await writeWeatherForecast(nation.id, { ...weather, ...carried });
@@ -775,7 +788,9 @@ module.exports = async function handler(req, res) {
           const cycle = Math.floor(refreshedAt / (6 * 3600 * 1000));
           const refreshIndex = previous ? Math.floor(Date.parse(previous.generatedAt) / 1000) : 'first';
           perturbForecast(weather, `${nation.id}|cycle:${cycle}|prev:${refreshIndex}`);
-          await writeWeatherForecast(nation.id, weather);
+          weather.currentGeneratedAt = weather.generatedAt;
+          weather.forecastGeneratedAt = weather.generatedAt;
+          await writeWeatherForecast(nation.id, attachTerritories(nation, weather, refreshedAt));
           return {
             nationId: nation.id,
             nationName: nation.name,
@@ -983,4 +998,8 @@ module.exports = async function handler(req, res) {
 
   res.writeHead(405);
   res.end(JSON.stringify({ error: 'Method not allowed' }));
-};
+}
+
+module.exports = handler;
+module.exports.getWeatherForNation = weatherForNation;
+module.exports.attachTerritories = attachTerritories;

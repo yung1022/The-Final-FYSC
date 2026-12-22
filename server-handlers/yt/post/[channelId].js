@@ -1,5 +1,6 @@
 const { offlineGrowthAt, currentUnixTime } = require('../../../lib/offline-growth');
-const { getNationWeather, findTerritory, territoryCurrent } = require('../../../lib/nationality-weather');
+const { findTerritory } = require('../../../lib/nationality-weather');
+const { getWeatherForNation, attachTerritories } = require('../../leaderboard');
 const { readState } = require('../../../lib/nationality-store');
 
 const MIN_YT_GROWTH = 1000;
@@ -91,8 +92,11 @@ async function weatherGrowthMultiplier(userId) {
     if (!residence) return { multiplier: 1, reason: 'no-residence' };
     const territory = findTerritory(nation, residence.territoryId);
     if (!territory) return { multiplier: 1, reason: 'invalid-residence' };
-    const weather = territoryCurrent(nation, territory).weather;
-    return { multiplier: WEATHER_GROWTH_MULTIPLIERS[weather.current.condition] || 1, condition: weather.current.condition, territory: territory.name };
+    const nationWeather = attachTerritories(nation, await getWeatherForNation(nation));
+    const displayedTerritory = nationWeather.territories.find((area) => area.id === territory.id);
+    if (!displayedTerritory) return { multiplier: 1, reason: 'invalid-residence' };
+    const current = displayedTerritory.weather.current;
+    return { multiplier: WEATHER_GROWTH_MULTIPLIERS[current.condition] || 1, condition: current.condition, territory: territory.name };
   } catch (error) {
     return { multiplier: 1, reason: 'error' };
   }
