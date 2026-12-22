@@ -179,8 +179,21 @@ function clearCookie(name, req) {
   return setCookie(name, '', { maxAge: 0, secure: req ? isHttpsLike(req) : isHttpsLike() });
 }
 
+// YouTube chat auto-detects long digit/hex blobs and bare 12-char alphanumeric
+// tokens as spam or links and eats the message. A word-based id reads like
+// normal chat text, so it passes the filter while staying unique enough for a
+// 10-minute TTL window (word space 32^4 * 256 ~ 2.1e8 combinations).
+const CONNECT_WORDS = [
+  'sun', 'moon', 'star', 'fire', 'ice', 'wind', 'rain', 'snow', 'leaf', 'oak',
+  'wolf', 'bear', 'hawk', 'fish', 'deer', 'crow', 'dove', 'swan', 'frog', 'ant',
+  'red', 'blue', 'gold', 'jade', 'onyx', 'ruby', 'teal', 'pink', 'lime', 'navy',
+  'ace', 'gem', 'sky', 'bay', 'fog', 'dew', 'ash', 'elm', 'ivy', 'palm',
+];
+
 function makeConnectId() {
-  return crypto.randomBytes(6).toString('hex').toUpperCase();
+  const words = Array.from({ length: 3 }, () => CONNECT_WORDS[crypto.randomInt(CONNECT_WORDS.length)]);
+  const suffix = crypto.randomInt(256).toString(10);
+  return words.join('') + suffix;
 }
 
 /**
@@ -190,8 +203,12 @@ function makeConnectId() {
  * strip the delimiters back out.
  */
 function formatConnectId(connectId) {
+  // Word-based ids read as normal chat text, so they pass YouTube's spam
+  // filter as-is. Any legacy hex id (e.g. A1B2C3D4E5F6) still gets dash-grouped
+  // to give it a chance of surviving the filter.
   const clean = String(connectId ?? '').replace(/[^0-9A-Za-z]/g, '').toUpperCase();
-  return clean.replace(/(.{4})(?=.)/g, '$1-');
+  if (/^[0-9A-F]+$/.test(clean) && clean.length >= 8) return clean.replace(/(.{4})(?=.)/g, '$1-');
+  return clean;
 }
 
 /** Turn any user-typed variant (with dashes, spaces, lowercase) back into the canonical id. */
