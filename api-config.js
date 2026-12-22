@@ -84,14 +84,25 @@
     }
   }
 
-  window.FYSC_FETCH = function (path, options) {
+  function fetchWithToken(path, options, token) {
     var requestOptions = Object.assign({}, options || {});
     var headers = new Headers(requestOptions.headers || {});
-    var token = null;
-    try { token = window.localStorage.getItem('fysc_worker_session'); } catch (_) {}
     if (token) headers.set('Authorization', 'Bearer ' + token);
     requestOptions.headers = headers;
     requestOptions.credentials = 'omit';
     return window.fetch(window.FYSC_API_URL(path), requestOptions);
+  }
+
+  window.FYSC_FETCH = function (path, options) {
+    var token = null;
+    try { token = window.localStorage.getItem('fysc_worker_session'); } catch (_) {}
+    return fetchWithToken(path, options, token).then(function (response) {
+      // A 401 here means the stored session is stale. Drop it and retry once
+      // as a guest so public endpoints (leaderboard, nationality, odometer,
+      // ...) keep working instead of breaking the whole site.
+      if (response.status !== 401 || !token) return response;
+      try { window.localStorage.removeItem('fysc_worker_session'); } catch (_) {}
+      return fetchWithToken(path, options, null);
+    });
   };
 })();

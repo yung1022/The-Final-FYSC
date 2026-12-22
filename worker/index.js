@@ -110,13 +110,11 @@ export default {
       return new Response(null, { status: 204, headers: corsHeaders(request, env) });
     }
 
+    // An invalid/expired Bearer token must NOT break the whole site: treat the
+    // request as a guest. Public endpoints (leaderboard, nationality, odometer,
+    // ...) keep working, and endpoints that genuinely need auth still return
+    // 401 themselves via requireDiscordSession.
     const bearerSession = await applyBearerSession(request, env, path);
-    if (request.method !== 'OPTIONS' && request.headers.has('Authorization') && !bearerSession) {
-      return Response.json({ error: 'Invalid or expired session' }, {
-        status: 401,
-        headers: corsHeaders(request, env),
-      });
-    }
     if (bearerSession) {
       if (path === '/api/discord/me' && request.method === 'GET') {
         const response = new Response(JSON.stringify({ session: bearerSession, stats: null }), {
