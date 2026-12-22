@@ -71,10 +71,11 @@ module.exports = async function handler(req, res) {
 
   const url = new URL(req.url, 'https://example.com');
   const pathParts = url.pathname.split('/').filter(Boolean);
-  // The code is shown to users with dashes (A1B2-C3D4-E5F6) so YouTube chat
-  // doesn't swallow it; normalize strips those delimiters back out.
-  const connectId = pathParts.length >= 2 && pathParts[0] === 'api' && pathParts[1] === 'connect'
-    ? sanitizeString(normalizeConnectId(pathParts[2]))
+  // Codes may contain spaces (word-based ids) which arrive percent-encoded and
+  // get split across path segments, so decode the full tail after /api/connect
+  // and normalize (strip spaces/dashes, uppercase) to the canonical key.
+  const connectId = pathParts.length >= 3 && pathParts[0] === 'api' && pathParts[1] === 'connect'
+    ? sanitizeString(normalizeConnectId(decodeURIComponent(pathParts.slice(2).join('/'))))
     : null;
 
   if (!connectId) {

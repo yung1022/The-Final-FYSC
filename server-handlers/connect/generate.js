@@ -49,12 +49,16 @@ module.exports = async function handler(req, res) {
     const session = requireDiscordSession(req);
     const connectId = makeConnectId();
     const displayId = formatConnectId(connectId);
-    const firebasePath = `youtube-connections/${encodeURIComponent(connectId)}`;
+    // Store under the CANONICAL id (spaces stripped, uppercased) — the same
+    // form normalizeConnectId produces on lookup. The spaced display form
+    // must never become the storage key, or lookups won't find the record.
+    const canonicalId = normalizeConnectId(connectId);
+    const firebasePath = `youtube-connections/${encodeURIComponent(canonicalId)}`;
     const now = new Date();
     const expiresAt = new Date(now.getTime() + CONNECT_TTL_MS).toISOString();
 
     const record = {
-      connectId,
+      connectId: canonicalId,
       discordUserId: session.discordUserId,
       discordUsername: session.discordUsername || null,
       createdAt: now.toISOString(),
@@ -67,7 +71,7 @@ module.exports = async function handler(req, res) {
     res.writeHead(200);
     res.end(JSON.stringify({
       message: 'Connect code generated',
-      connectId,
+      connectId: canonicalId,
       connectCode: displayId,
       discordUserId: session.discordUserId,
       command: `!connect ${displayId}`,
