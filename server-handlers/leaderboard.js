@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const { displayedSubscribers, sortByDisplayedSubscribers } = require('../lib/offline-growth');
-const { getNationWeather, territoriesForNation, moonNightIcon, createAdvancedRandom } = require('../lib/nationality-weather');
+const { getNationWeather, territoriesForNation, territoryCurrent, moonNightIcon, createAdvancedRandom } = require('../lib/nationality-weather');
 const { getSessionFromRequest, requireDiscordSession } = require('./lib/discord-auth');
 const {
   DEFAULT_NATION_ID,
@@ -201,6 +201,16 @@ async function weatherForNation(nation, now = Date.now()) {
     return merged;
   }
   return generated;
+}
+
+function attachTerritories(nation, weather, now = Date.now()) {
+  return {
+    ...weather,
+    territories: territoriesForNation(nation).map((territory) => ({
+      ...territory,
+      weather: territoryCurrent(nation, territory, now, weather).weather,
+    })),
+  };
 }
 
 // Live hourly points include per-hour observation noise on top of the smooth
@@ -795,7 +805,7 @@ module.exports = async function handler(req, res) {
         sendJson(res, 200, {
           userId,
           nation: { id: nation.id, name: nation.name },
-          weather: await weatherForNation(nation),
+          weather: attachTerritories(nation, await weatherForNation(nation)),
           nations: nationDirectory,
         });
         return;
@@ -809,7 +819,7 @@ module.exports = async function handler(req, res) {
         }
         sendJson(res, 200, {
           nation: { id: nation.id, name: nation.name },
-          weather: await weatherForNation(nation),
+          weather: attachTerritories(nation, await weatherForNation(nation)),
           nations: nationDirectory,
         });
         return;

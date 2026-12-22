@@ -200,6 +200,22 @@
       let territories = [];
       let selectedTerritoryId = '';
 
+      function validDate(value) {
+        if (value == null || value === '') return null;
+        const date = new Date(value);
+        return Number.isNaN(date.getTime()) ? null : date;
+      }
+
+      function formatTime(value) {
+        const date = validDate(value);
+        return date ? date.toLocaleTimeString() : 'time unavailable';
+      }
+
+      function formatDate(value, options) {
+        const date = validDate(value);
+        return date ? date.toLocaleDateString(undefined, options) : 'Date unavailable';
+      }
+
       function setText(id, value) { document.getElementById(id).textContent = value; }
 
       function fallbackIconUrl(condition, rainIntensity, period) {
@@ -331,13 +347,13 @@
         // Day/month axis; Sundays in red like HKO's charts.
         series.forEach((day, dayIndex) => {
           const x = pad.left + (dayIndex + 0.5) * columnWidth;
-          const date = new Date(`${day.date}T12:00:00Z`);
-          const isSunday = date.getUTCDay() === 0;
+          const date = validDate(day.date ? `${day.date}T12:00:00Z` : null);
+          const isSunday = date && date.getUTCDay() === 0;
           context.fillStyle = isSunday ? '#e57373' : '#a3b8c5';
           context.textAlign = 'center';
-          context.fillText(String(date.getUTCDate()), x, height - pad.bottom + 10);
-          if (date.getUTCDate() === 1 || dayIndex === 0) {
-            context.fillText(date.toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' }), x, height - pad.bottom + 24);
+          context.fillText(date ? String(date.getUTCDate()) : '—', x, height - pad.bottom + 10);
+          if (!date || date.getUTCDate() === 1 || dayIndex === 0) {
+            context.fillText(date ? date.toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' }) : '—', x, height - pad.bottom + 24);
           }
         });
       }
@@ -466,7 +482,7 @@
         context.fillStyle = 'rgba(255,255,255,.85)';
         context.font = '10px Manrope, sans-serif';
         context.textAlign = 'right';
-        context.fillText(new Date(frame.capturedAt).toLocaleTimeString(), width - 8, 14);
+        context.fillText(formatTime(frame.capturedAt), width - 8, 14);
       }
 
       // Set the viewed territory as the signed-in user's residence. The
@@ -524,7 +540,7 @@
         const current = weather.current;
         drawSatellite(weather.satellite, current);
         setText('satellite-title', `Satellite · ${territory.name}`);
-        setText('satellite-time', `Frame ${new Date(weather.satellite.capturedAt).toLocaleTimeString()} · ${(weather.satellite.cloudAmount * 100).toFixed(0)}% cloud`);
+        setText('satellite-time', `Frame ${formatTime(weather.satellite.capturedAt)} · ${(weather.satellite.cloudAmount * 100).toFixed(0)}% cloud`);
         setText('satellite-caption', `${territory.name}: ${current.label}, ${current.temperatureC}°C · satellite agrees with the live reading`);
         // Sync the big current-conditions panel to the selected territory.
         setText('condition', current.label);
@@ -554,7 +570,7 @@
         const currentIcon = document.getElementById('current-icon');
         currentIcon.hidden = false;
         setWeatherIcon(currentIcon, weather.current);
-        setText('location', `${weather.nationName} · ${weather.current.climate} · ${weather.current.period} (UTC) · Valid until ${new Date(weather.validUntil).toLocaleTimeString()}`);
+        setText('location', `${weather.nationName} · ${weather.current.climate} · ${weather.current.period} (UTC) · Valid until ${formatTime(weather.validUntil)}`);
         setText('temperature', `${weather.current.temperatureC}°`);
         setText('wind', `${weather.current.windKph} km/h`);
         setText('humidity', `${weather.current.humidityPct}%`);
@@ -565,7 +581,7 @@
         document.getElementById('summary-section').hidden = !summaryText;
         if (summaryText) {
           setText('summary', summaryText);
-          setText('summary-note', `Bulletin issued ${new Date(weather.generatedAt).toLocaleTimeString()} · valid until ${new Date(weather.forecastValidUntil || weather.validUntil).toLocaleTimeString()}`);
+          setText('summary-note', `Bulletin issued ${formatTime(weather.generatedAt)} · valid until ${formatTime(weather.forecastValidUntil || weather.validUntil)}`);
         }
         hourlyPoints = weather.hourlyForecast || [];
         drawTemperatureChart(hourlyPoints);
@@ -576,7 +592,7 @@
           card.className = 'day';
           const date = document.createElement('div');
           date.className = 'day-date';
-          date.textContent = day.dayOffset === 0 ? 'Today' : new Date(`${day.date}T12:00:00Z`).toLocaleDateString(undefined, { weekday:'short', month:'short', day:'numeric', timeZone:'UTC' });
+          date.textContent = day.dayOffset === 0 ? 'Today' : formatDate(day.date ? `${day.date}T12:00:00Z` : null, { weekday:'short', month:'short', day:'numeric', timeZone:'UTC' });
           const icon = document.createElement('img');
           icon.className = 'day-icon';
           icon.loading = 'lazy';
@@ -613,12 +629,12 @@
         const forecastUpdated = weather.forecastGeneratedAt || weather.generatedAt;
         const forecastExpiry = weather.forecastValidUntil;
         const updateNote = forecastExpiry
-          ? ` · next refresh ${new Date(forecastExpiry).toLocaleTimeString()}`
+          ? ` · next refresh ${formatTime(forecastExpiry)}`
           : '';
-        setText('confidence-note', `9-day outlook · updated ${new Date(forecastUpdated).toLocaleTimeString()}${updateNote}`);
+        setText('confidence-note', `9-day outlook · updated ${formatTime(forecastUpdated)}${updateNote}`);
         renderProbabilityCharts(weather.temperatureProbability);
         statusEl.className = 'status';
-        statusEl.textContent = `Updated ${new Date(weather.generatedAt).toLocaleTimeString()}`;
+        statusEl.textContent = `Updated ${formatTime(weather.generatedAt)}`;
       }
 
       let iconImageCache = {};
@@ -692,7 +708,7 @@
           context.setLineDash([]);
           context.fillStyle = '#a3b8c5';
           context.textAlign = 'center';
-          context.fillText(new Date(point.timestamp).toLocaleDateString(undefined, { weekday:'short', day:'numeric', timeZone:'UTC' }), x, height - 14);
+          context.fillText(formatDate(point.timestamp, { weekday:'short', day:'numeric', timeZone:'UTC' }), x, height - 14);
         });
 
         // Hour labels every 3 hours, HKO-style (e.g. "3 PM" / "03").
@@ -762,7 +778,8 @@
         const index = Math.max(0, Math.min(hourlyPoints.length - 1, Math.round(((localX - plotLeft) / plotWidth) * (hourlyPoints.length - 1))));
         const point = hourlyPoints[index];
         const tooltip = document.getElementById('chart-tooltip');
-        const time = new Date(point.timestamp).toLocaleString(undefined, { weekday:'short', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit', timeZone:'UTC', timeZoneName:'short' });
+        const date = validDate(point.timestamp);
+        const time = date ? date.toLocaleString(undefined, { weekday:'short', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit', timeZone:'UTC', timeZoneName:'short' }) : 'Time unavailable';
         const rainText = point.rainChancePct != null
           ? ` · Simulated rain chance ${point.rainChancePct}%`
           : ' · Simulated rain chance unavailable';
@@ -809,7 +826,9 @@
             render(data.weather);
             loadAccount();
           } else if (Array.isArray(data.nations) && data.nations.length) {
-            const first = data.nations.find((nation) => nation.id === selectedNationId) || data.nations[0];
+            const first = data.nations.find((nation) => nation.id === selectedNationId)
+              || data.nations.find((nation) => nation.id === 'default')
+              || data.nations[0];
             selectedNationId = first.id;
             select.value = first.id;
             if (first.weather) {
