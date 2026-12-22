@@ -179,10 +179,11 @@ function clearCookie(name, req) {
   return setCookie(name, '', { maxAge: 0, secure: req ? isHttpsLike(req) : isHttpsLike() });
 }
 
-// YouTube chat auto-detects long digit/hex blobs and bare 12-char alphanumeric
-// tokens as spam or links and eats the message. A word-based id reads like
-// normal chat text, so it passes the filter while staying unique enough for a
-// 10-minute TTL window (word space 32^4 * 256 ~ 2.1e8 combinations).
+// YouTube chat auto-holds messages whose payload looks like a token/key:
+// ALL-CAPS words, hex blobs, or words glued to trailing digits all trip it
+// (lowercase gibberish like "shfhen" passes). So codes are lowercase words
+// only, separated by spaces, no digits — indistinguishable from ordinary
+// chat text. Word space 40^4 ~ 2.5M combinations is ample for a 10-min TTL.
 const CONNECT_WORDS = [
   'sun', 'moon', 'star', 'fire', 'ice', 'wind', 'rain', 'snow', 'leaf', 'oak',
   'wolf', 'bear', 'hawk', 'fish', 'deer', 'crow', 'dove', 'swan', 'frog', 'ant',
@@ -191,13 +192,12 @@ const CONNECT_WORDS = [
 ];
 
 function makeConnectId() {
-  const words = Array.from({ length: 3 }, () => CONNECT_WORDS[crypto.randomInt(CONNECT_WORDS.length)]);
-  const suffix = crypto.randomInt(256).toString(10);
-  // Store the id with spaces between the words. A single 12-char alphanumeric
-  // token (even a word blob) still trips YouTube chat's link/key spam filter;
-  // separate short words read as plain text and pass. normalizeConnectId
-  // strips spaces, so lookups and the canonical Firebase key are unchanged.
-  return words.join(' ') + suffix;
+  const words = Array.from({ length: 4 }, () => CONNECT_WORDS[crypto.randomInt(CONNECT_WORDS.length)]);
+  // Store the id with spaces between the words: a single long alphanumeric
+  // token trips the filter, spaced lowercase words read as plain text.
+  // normalizeConnectId strips spaces, so lookups and the canonical Firebase
+  // key are unchanged.
+  return words.join(' ');
 }
 
 /**
@@ -207,11 +207,12 @@ function makeConnectId() {
  * strip the delimiters back out.
  */
 function formatConnectId(connectId) {
-  // Word-based ids keep their spaces: a single 12-char alphanumeric blob trips
-  // YouTube chat's link/key filter, but spaced words read as plain text.
-  // Any legacy hex id (e.g. A1B2C3D4E5F6) still gets dash-grouped instead.
+  // Word-based ids keep their spaces and stay lowercase: ALL-CAPS words or
+  // glued digits read as a key/token and trip YouTube chat's filter, while
+  // spaced lowercase words are ordinary chat text. Any legacy hex id
+  // (e.g. A1B2C3D4E5F6) still gets dash-grouped instead.
   const raw = String(connectId ?? '');
-  if (raw.includes(' ')) return raw.toUpperCase();
+  if (raw.includes(' ')) return raw.toLowerCase();
   const clean = raw.replace(/[^0-9A-Za-z]/g, '').toUpperCase();
   if (/^[0-9A-F]+$/.test(clean) && clean.length >= 8) return clean.replace(/(.{4})(?=.)/g, '$1-');
   return clean;

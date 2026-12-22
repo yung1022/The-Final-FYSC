@@ -70,7 +70,7 @@ module.exports = async function handler(req, res) {
       connectId,
       connectCode: displayId,
       discordUserId: session.discordUserId,
-      command: `!connect ${displayId}`,
+      command: `connect code ${displayId}`, // no "!" prefix: YouTube live chat auto-holds "!cmd arg" messages as bot-command spam
       apiUrl: `/api/connect/${connectId}?channel=YOUTUBE_CHANNEL_ID`,
       expiresAt,
       expiresInMinutes: 10,
