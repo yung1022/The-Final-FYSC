@@ -335,17 +335,33 @@
           }
         });
 
-        // Solid climatological mean + dashed 85th/15th percentile lines.
+        // Draw a softened curve through the daily probability estimates instead
+        // of connecting each day with sharp, pointy line segments.
         const line = (selector, style, width, dash) => {
+          const points = series.map((day, dayIndex) => ({
+            x: pad.left + (dayIndex + 0.5) * columnWidth,
+            y: yAt(selector(day)),
+          }));
           context.beginPath();
-          series.forEach((day, dayIndex) => {
-            const x = pad.left + (dayIndex + 0.5) * columnWidth;
-            const y = yAt(selector(day));
-            if (dayIndex === 0) context.moveTo(x, y); else context.lineTo(x, y);
-          });
+          context.moveTo(points[0].x, points[0].y);
+          if (points.length === 2) {
+            context.lineTo(points[1].x, points[1].y);
+          } else {
+            for (let index = 1; index < points.length - 1; index += 1) {
+              const point = points[index];
+              const next = points[index + 1];
+              const midX = (point.x + next.x) / 2;
+              const midY = (point.y + next.y) / 2;
+              context.quadraticCurveTo(point.x, point.y, midX, midY);
+            }
+            const last = points[points.length - 1];
+            context.lineTo(last.x, last.y);
+          }
           context.setLineDash(dash || []);
           context.strokeStyle = style;
           context.lineWidth = width;
+          context.lineJoin = 'round';
+          context.lineCap = 'round';
           context.stroke();
           context.setLineDash([]);
         };
