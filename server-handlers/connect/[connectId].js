@@ -1,5 +1,6 @@
 const { normalizeConnectId } = require('../lib/discord-auth');
 const { ensureDefaultMembership } = require('../../lib/nationality-store');
+const { fetchYouTubeChannelProfile } = require('../../lib/youtube-channel');
 
 function firebaseUrl(path = '') {
   const FIREBASE_URL = process.env.FIREBASE_DB_URL?.replace(/\/$/, '');
@@ -124,6 +125,7 @@ module.exports = async function handler(req, res) {
           // so the yt/post feed and leaderboard read it with no Discord involved.
           const channelKey = encodeURIComponent(channel);
           const existingEntry = await readFirebaseRecord(`leaderboard/${channelKey}`);
+          const profile = await fetchYouTubeChannelProfile(channel);
           const now = new Date().toISOString();
           const entry = {
             ...(existingEntry && typeof existingEntry === 'object' ? existingEntry : {}),
@@ -131,8 +133,10 @@ module.exports = async function handler(req, res) {
             userId: channel,
             youtubeChannelId: channel,
             discordUserId: null,
-            name: existingEntry?.name || `Channel ${channel}`,
-            image: existingEntry?.image || null,
+            // Name = @handle, image = channel avatar (YouTube page metadata);
+            // fall back to whatever the entry had, then a generic label.
+            name: profile.name || existingEntry?.name || `Channel ${channel}`,
+            image: profile.image || existingEntry?.image || null,
             subscribers: Number(existingEntry?.subscribers ?? 0),
             createdAt: existingEntry?.createdAt || now,
             updatedAt: now,
@@ -154,6 +158,7 @@ module.exports = async function handler(req, res) {
 
         const userPath = `leaderboard/${encodeURIComponent(userId)}`;
         const userRecord = await readFirebaseRecord(userPath);
+        const profile = await fetchYouTubeChannelProfile(channel);
         const updatedUserRecord = {
           ...(userRecord && typeof userRecord === 'object' ? userRecord : {}),
           userId,
@@ -174,10 +179,18 @@ module.exports = async function handler(req, res) {
             userId,
             discordUserId: userId,
             youtubeChannelId: channel,
+            name: profile.name || legacyEntry.name,
+            image: profile.image || legacyEntry.image,
           });
           await deleteFirebaseRecord(legacyChannelPath);
         } else {
-          await writeFirebaseRecord(userPath, updatedUserRecord);
+          // Fresh Discord connect: fill in the channel's @handle + avatar so the
+          // leaderboard shows the real identity even before the first yt/post.
+          await writeFirebaseRecord(userPath, {
+            ...updatedUserRecord,
+            name: profile.name || userRecord?.name || userRecord?.username || null,
+            image: profile.image || userRecord?.image || null,
+          });
         }
         await ensureDefaultMembership(userId);
         await deleteFirebaseRecord(firebasePath);
@@ -271,6 +284,7 @@ module.exports = async function handler(req, res) {
         // YouTube-only connect via POST (no Discord) — same channel-keyed entry.
         const channelKey = encodeURIComponent(channel);
         const existingEntry = await readFirebaseRecord(`leaderboard/${channelKey}`);
+        const profile = await fetchYouTubeChannelProfile(channel);
         const now = new Date().toISOString();
         const entry = {
           ...(existingEntry && typeof existingEntry === 'object' ? existingEntry : {}),
@@ -278,8 +292,8 @@ module.exports = async function handler(req, res) {
           userId: channel,
           youtubeChannelId: channel,
           discordUserId: null,
-          name: existingEntry?.name || `Channel ${channel}`,
-          image: existingEntry?.image || null,
+          name: profile.name || existingEntry?.name || `Channel ${channel}`,
+          image: profile.image || existingEntry?.image || null,
           subscribers: Number(existingEntry?.subscribers ?? 0),
           createdAt: existingEntry?.createdAt || now,
           updatedAt: now,
@@ -301,6 +315,7 @@ module.exports = async function handler(req, res) {
 
       const userPath = `leaderboard/${encodeURIComponent(userId)}`;
       const userRecord = await readFirebaseRecord(userPath);
+      const profile = await fetchYouTubeChannelProfile(channel);
       const updatedUserRecord = {
         ...(userRecord && typeof userRecord === 'object' ? userRecord : {}),
         userId,
@@ -319,10 +334,16 @@ module.exports = async function handler(req, res) {
           userId,
           discordUserId: userId,
           youtubeChannelId: channel,
+          name: profile.name || legacyEntry.name,
+          image: profile.image || legacyEntry.image,
         });
         await deleteFirebaseRecord(legacyChannelPath);
       } else {
-        await writeFirebaseRecord(userPath, updatedUserRecord);
+        await writeFirebaseRecord(userPath, {
+          ...updatedUserRecord,
+          name: profile.name || userRecord?.name || userRecord?.username || null,
+          image: profile.image || userRecord?.image || null,
+        });
       }
       await ensureDefaultMembership(userId);
       await deleteFirebaseRecord(firebasePath);
