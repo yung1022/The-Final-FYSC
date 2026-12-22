@@ -97,7 +97,12 @@
           // original snapshot total. Subtract accrued growth to avoid overstating it.
           const growth = ranked.reduce((sum, entry) => {
             const totalGrowth = finite(entry.growth);
-            return sum + Math.max(0, totalGrowth - accrued(totalGrowth, finite(entry.offlineduration)));
+            const offlineAt = finite(entry.offlineduration);
+            const elapsed = Math.max(0, Math.floor(Date.now() / 1000) - offlineAt);
+            const accruedGrowth = offlineAt > 0
+              ? totalGrowth * (1 - (0.9999 ** (0.2 * elapsed)))
+              : 0;
+            return sum + Math.max(0, totalGrowth - accruedGrowth);
           }, 0);
           const videos = ranked.reduce((sum, entry) => sum + finite(entry.video), 0);
           const shorts = ranked.reduce((sum, entry) => sum + finite(entry.short), 0);
