@@ -23,8 +23,11 @@ const offlineGrowth = {
   readGrowth: (e) => Number(e.growth ?? 0),
   offlineGrowthAt: () => 0,
   readOfflineTimestamp: () => 0,
+  readYtGrowth: (e) => Number(e.ytgrowth ?? 0),
+  readYtOfflineTimestamp: (e) => Number(e.ytofflineduration ?? 0),
   displayedSubscribers: (e) => Number(e.subscribers ?? 0),
   offlineGrowthPerSecond: (growth, ts) => Number(growth) / Math.max(1, Number(ts)),
+  totalGrowthPerSecond: (e) => Number(e.growth ?? 0) / 1000,
 };
 const battleBoard = {};
 const window = { OfflineGrowth: offlineGrowth, BattleBoard: battleBoard };
@@ -36,7 +39,6 @@ let subscriberHistory = new Map();
 
 const code = [
   'const TOP_CELL_COUNT = 50;',
-  extract('calculateOfflineGrowthPerSecond'),
   extract('getPlayerKey'),
   extract('getGrowthLeaderKeys'),
   extract('getAcceleratingPlayerKey'),

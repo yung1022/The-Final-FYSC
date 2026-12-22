@@ -59,6 +59,14 @@
     return toFiniteNumber(entry?.offlineduration ?? entry?.offlineDuration, 0);
   }
 
+  function readYtGrowth(entry) {
+    return toFiniteNumber(entry?.ytgrowth, 0);
+  }
+
+  function readYtOfflineTimestamp(entry) {
+    return toFiniteNumber(entry?.ytofflineduration, 0);
+  }
+
   function currentUnixTime() {
     return Math.floor(Date.now() / 1000);
   }
@@ -84,6 +92,16 @@
   function offlineGrowthPerSecond(growth, offlineTimestamp, currentUnixTimeValue = currentUnixTime()) {
     return offlineGrowthAt(growth, offlineTimestamp, currentUnixTimeValue + 1) -
       offlineGrowthAt(growth, offlineTimestamp, currentUnixTimeValue);
+  }
+
+  /**
+   * Total pending-growth rate: Discord growth + YouTube-post growth combined.
+   * This is what the "+X/day" badge and the fastest-growing panels must show —
+   * the two growth pools accrue in parallel on the same displayed count.
+   */
+  function totalGrowthPerSecond(entry, currentUnixTimeValue = currentUnixTime()) {
+    return offlineGrowthPerSecond(readGrowth(entry), readOfflineTimestamp(entry), currentUnixTimeValue) +
+      offlineGrowthPerSecond(readYtGrowth(entry), readYtOfflineTimestamp(entry), currentUnixTimeValue);
   }
 
   function displayedSubscribers(entry, currentUnixTimeValue = currentUnixTime()) {
@@ -126,6 +144,9 @@
     offlineGrowthAt,
     offlineGrowth,
     offlineGrowthPerSecond,
+    totalGrowthPerSecond,
+    readYtGrowth,
+    readYtOfflineTimestamp,
     displayedSubscribers,
     sortByDisplayedSubscribers,
     topByDisplayedSubscribers,

@@ -129,10 +129,6 @@ function getDisplayedSubscribers(item){
   return offlineGrowth.displayedSubscribers(item);
 }
 
-function calculateOfflineGrowthPerSecond(growth, offlineTimestamp){
-  return offlineGrowth.offlineGrowthPerSecond(growth, offlineTimestamp);
-}
-
 function fmtGrowth(n){
   return Number(n).toLocaleString(undefined, { maximumFractionDigits: 2 });
 }
@@ -359,7 +355,7 @@ function createMdmFire(item){
  */
 function getGrowthLeaderKeys(items){
   return items
-    .map((item) => ({ key: getPlayerKey(item), growth: calculateOfflineGrowthPerSecond(item.growth, item.offlineduration) }))
+    .map((item) => ({ key: getPlayerKey(item), growth: offlineGrowth.totalGrowthPerSecond(item) }))
     .sort((a, b) => b.growth - a.growth)
     .slice(0, 3)
     .map((leader) => leader.key);
@@ -468,7 +464,7 @@ function createCell(rank, item, previousValue, key){
   nameText.className = 'chart-name-text';
   nameText.textContent = item.name || 'Unknown';
   nameEl.appendChild(nameText);
-  const gainPerDay = Math.round(calculateOfflineGrowthPerSecond(item.growth, item.offlineduration) * 86400);
+  const gainPerDay = Math.round(offlineGrowth.totalGrowthPerSecond(item) * 86400);
   const gainEl = document.createElement('span');
   gainEl.className = 'daily-gain' + (gainPerDay < 0 ? ' is-loss' : '');
   gainEl.textContent = gainPerDay < 0 ? `${fmtNumber(gainPerDay)}/day` : `+${fmtNumber(gainPerDay)}/day`;
@@ -514,7 +510,7 @@ function renderGrowthLeaders(items){
   const rankByKey = new Map(overall.map(({ item }, index) => [getPlayerKey(item), index + 1]));
 
   const leaders = items
-    .map((item) => ({ item, growth: calculateOfflineGrowthPerSecond(item.growth, item.offlineduration) }))
+    .map((item) => ({ item, growth: offlineGrowth.totalGrowthPerSecond(item) }))
     .sort((a, b) => b.growth - a.growth)
     .slice(0, 5);
 
@@ -677,7 +673,7 @@ function renderHeaderStats(items){
   }
   if (tickerTrackEl){
     const parts = items.slice(0, 20).map((item) => {
-      const gain = Math.round(calculateOfflineGrowthPerSecond(item.growth, item.offlineduration) * 86400);
+      const gain = Math.round(offlineGrowth.totalGrowthPerSecond(item) * 86400);
       return `<span class="ticker-item">${escapeHtml(item.name || 'Unknown')} <em>+${fmtNumber(Math.max(0, gain))}/day</em></span>`;
     });
     const copy = `<span class="ticker-copy">${parts.join('')}</span>`;
