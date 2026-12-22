@@ -166,12 +166,10 @@
           }
 
           const code = data.connectCode || data.connectId;
-          // The pasted text must read as ordinary chat: no "!"-command shape
-          // and no ALL-CAPS/digit "key" look — either trips YouTube's filter.
           result.innerHTML = `
             <div class="success"><strong>Connect code created.</strong></div>
-            <div><strong>Paste this into the live chat:</strong></div>
-            <div class="code">connect code ${code}</div>
+            <div><strong>Command:</strong></div>
+            <div class="code">!connect ${code}</div>
             <div class="small">Nightbot later calls: <strong>/api/connect/${data.connectId}?channel=YOUTUBE_CHANNEL_ID</strong></div>
           `;
         } catch (error) {
