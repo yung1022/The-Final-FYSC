@@ -115,10 +115,40 @@ module.exports = async function handler(req, res) {
       );
 
       if (channel) {
-        const userId = sanitizeString(existing.discordUserId);
+        const record = await readFirebaseRecord(firebasePath);
+        const userId = sanitizeString(record.discordUserId);
+
         if (!userId) {
-          res.writeHead(400);
-          res.end(JSON.stringify({ error: 'discordUserId is required on the connection record' }));
+          // YouTube-only connect (no Discord): the CHANNEL ID itself becomes the
+          // leaderboard identity. The entry is created keyed by the channel ID,
+          // so the yt/post feed and leaderboard read it with no Discord involved.
+          const channelKey = encodeURIComponent(channel);
+          const existingEntry = await readFirebaseRecord(`leaderboard/${channelKey}`);
+          const now = new Date().toISOString();
+          const entry = {
+            ...(existingEntry && typeof existingEntry === 'object' ? existingEntry : {}),
+            id: channel,
+            userId: channel,
+            youtubeChannelId: channel,
+            discordUserId: null,
+            name: existingEntry?.name || `Channel ${channel}`,
+            image: existingEntry?.image || null,
+            subscribers: Number(existingEntry?.subscribers ?? 0),
+            createdAt: existingEntry?.createdAt || now,
+            updatedAt: now,
+          };
+          await writeFirebaseRecord(`leaderboard/${channelKey}`, entry);
+          await deleteFirebaseRecord(firebasePath);
+
+          res.writeHead(200);
+          res.end(JSON.stringify({
+            message: 'YouTube channel connected (no Discord)',
+            connectId,
+            userId: channel,
+            youtubeChannelId: channel,
+            ytid: channel,
+            youtubeOnly: true,
+          }));
           return;
         }
 
@@ -131,7 +161,24 @@ module.exports = async function handler(req, res) {
           updatedAt: new Date().toISOString(),
         };
 
-        await writeFirebaseRecord(userPath, updatedUserRecord);
+        // If the channel previously connected YouTube-only (entry keyed by the
+        // channel ID), migrate it to this Discord identity so no history is lost.
+        const legacyChannelPath = `leaderboard/${encodeURIComponent(channel)}`;
+        const legacyEntry = await readFirebaseRecord(legacyChannelPath);
+        const migrated = legacyEntry && legacyEntry.youtubeChannelId === channel && !legacyEntry.discordUserId;
+        if (migrated) {
+          await writeFirebaseRecord(userPath, {
+            ...legacyEntry,
+            ...updatedUserRecord,
+            id: userId,
+            userId,
+            discordUserId: userId,
+            youtubeChannelId: channel,
+          });
+          await deleteFirebaseRecord(legacyChannelPath);
+        } else {
+          await writeFirebaseRecord(userPath, updatedUserRecord);
+        }
         await ensureDefaultMembership(userId);
         await deleteFirebaseRecord(firebasePath);
 
@@ -141,6 +188,7 @@ module.exports = async function handler(req, res) {
           connectId,
           discordUserId: userId,
           ytid: channel,
+          migratedFromYouTubeOnly: migrated || undefined,
           command: `!connect ${connectId}`,
         }));
         return;
@@ -216,10 +264,38 @@ module.exports = async function handler(req, res) {
         return;
       }
 
-      const userId = sanitizeString(existing.discordUserId || body.discordUserId || url.searchParams.get('discordUserId'));
+      const record = await readFirebaseRecord(firebasePath);
+      const userId = sanitizeString(record.discordUserId || body.discordUserId || url.searchParams.get('discordUserId'));
+
       if (!userId) {
-        res.writeHead(400);
-        res.end(JSON.stringify({ error: 'discordUserId is required on the connection record' }));
+        // YouTube-only connect via POST (no Discord) — same channel-keyed entry.
+        const channelKey = encodeURIComponent(channel);
+        const existingEntry = await readFirebaseRecord(`leaderboard/${channelKey}`);
+        const now = new Date().toISOString();
+        const entry = {
+          ...(existingEntry && typeof existingEntry === 'object' ? existingEntry : {}),
+          id: channel,
+          userId: channel,
+          youtubeChannelId: channel,
+          discordUserId: null,
+          name: existingEntry?.name || `Channel ${channel}`,
+          image: existingEntry?.image || null,
+          subscribers: Number(existingEntry?.subscribers ?? 0),
+          createdAt: existingEntry?.createdAt || now,
+          updatedAt: now,
+        };
+        await writeFirebaseRecord(`leaderboard/${channelKey}`, entry);
+        await deleteFirebaseRecord(firebasePath);
+
+        res.writeHead(200);
+        res.end(JSON.stringify({
+          message: 'YouTube channel connected (no Discord)',
+          connectId,
+          userId: channel,
+          youtubeChannelId: channel,
+          ytid: channel,
+          youtubeOnly: true,
+        }));
         return;
       }
 
@@ -231,7 +307,23 @@ module.exports = async function handler(req, res) {
         ytid: channel,
         updatedAt: new Date().toISOString(),
       };
-      await writeFirebaseRecord(userPath, updatedUserRecord);
+      // Migrate a YouTube-only entry to the Discord identity when one exists.
+      const legacyChannelPath = `leaderboard/${encodeURIComponent(channel)}`;
+      const legacyEntry = await readFirebaseRecord(legacyChannelPath);
+      const migrated = legacyEntry && legacyEntry.youtubeChannelId === channel && !legacyEntry.discordUserId;
+      if (migrated) {
+        await writeFirebaseRecord(userPath, {
+          ...legacyEntry,
+          ...updatedUserRecord,
+          id: userId,
+          userId,
+          discordUserId: userId,
+          youtubeChannelId: channel,
+        });
+        await deleteFirebaseRecord(legacyChannelPath);
+      } else {
+        await writeFirebaseRecord(userPath, updatedUserRecord);
+      }
       await ensureDefaultMembership(userId);
       await deleteFirebaseRecord(firebasePath);
 
@@ -240,6 +332,7 @@ module.exports = async function handler(req, res) {
         message: 'YouTube channel connected',
         connectId,
         discordUserId: userId,
+        migratedFromYouTubeOnly: migrated || undefined,
         command: `!connect ${connectId}`,
       }));
       return;

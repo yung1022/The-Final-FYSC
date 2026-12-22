@@ -1,4 +1,4 @@
-const { requireDiscordSession, makeConnectId, formatConnectId, normalizeConnectId } = require('../lib/discord-auth');
+const { getSessionFromRequest, requireDiscordSession, makeConnectId, formatConnectId, normalizeConnectId } = require('../lib/discord-auth');
 
 const CONNECT_TTL_MS = 10 * 60 * 1000;
 
@@ -46,7 +46,46 @@ module.exports = async function handler(req, res) {
   }
 
   try {
-    const session = requireDiscordSession(req);
+    const session = getSessionFromRequest(req);
+    const youtubeOnly = Boolean(req.body?.youtubeOnly || req.query?.youtubeOnly);
+
+    // YouTube-only mode: no Discord required. The generated code carries no
+    // identity; when Nightbot redeems it with ?channel=..., the CHANNEL ID
+    // itself becomes the leaderboard identity.
+    if (youtubeOnly) {
+      const connectId = makeConnectId();
+      const displayId = formatConnectId(connectId);
+      const canonicalId = normalizeConnectId(connectId);
+      const firebasePath = `youtube-connections/${encodeURIComponent(canonicalId)}`;
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + CONNECT_TTL_MS).toISOString();
+
+      const record = {
+        connectId: canonicalId,
+        discordUserId: null,
+        discordUsername: null,
+        youtubeOnly: true,
+        createdAt: now.toISOString(),
+        updatedAt: now.toISOString(),
+        expiresAt,
+      };
+      await writeFirebaseRecord(firebasePath, record);
+
+      res.writeHead(200);
+      res.end(JSON.stringify({
+        message: 'YouTube-only connect code generated',
+        connectId: canonicalId,
+        connectCode: displayId,
+        youtubeOnly: true,
+        command: `!connect ${displayId}`,
+        apiUrl: `/api/connect/${canonicalId}?channel=YOUTUBE_CHANNEL_ID`,
+        expiresAt,
+        expiresInMinutes: 10,
+      }));
+      return;
+    }
+
+    const authSession = requireDiscordSession(req);
     const connectId = makeConnectId();
     const displayId = formatConnectId(connectId);
     // Store under the CANONICAL id (spaces stripped, uppercased) — the same
@@ -59,8 +98,8 @@ module.exports = async function handler(req, res) {
 
     const record = {
       connectId: canonicalId,
-      discordUserId: session.discordUserId,
-      discordUsername: session.discordUsername || null,
+      discordUserId: authSession.discordUserId,
+      discordUsername: authSession.discordUsername || null,
       createdAt: now.toISOString(),
       updatedAt: now.toISOString(),
       expiresAt,
