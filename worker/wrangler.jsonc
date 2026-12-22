@@ -13,6 +13,6 @@
     "DISCORD_CLIENT_SECRET":"nmZpPRX01qKlfMyPZKw0zdn1PqPwCqjS","DISCORD_REDIRECT_URI":"https://the-final-fysc-api.curtisyung1022.workers.dev/api/discord/callback"
   },
   "triggers": {
-    "crons": ["0 */6 * * *"]
+    "crons": ["0 * * * *"]
   }
 }

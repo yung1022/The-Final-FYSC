@@ -149,11 +149,14 @@ export default {
   },
 
   async scheduled(controller, env) {
-    // Call the handler directly rather than making a request back to this Worker.
-    const request = new Request('https://fysc.internal/api/leaderboard?refresh=forecast');
+    // Recompute current conditions hourly; refresh the longer outlook every six
+    // hours. Call the handler directly rather than making a request to Worker.
+    const scheduledHour = new Date(controller.scheduledTime).getUTCHours();
+    const refresh = scheduledHour % 6 === 0 ? 'forecast' : 'current';
+    const request = new Request(`https://fysc.internal/api/leaderboard/weather?refresh=${refresh}`);
     const response = await runHandler(api(leaderboard), request, env, '/api/leaderboard/weather');
-    if (!response.ok) throw new Error(`Scheduled forecast refresh failed: HTTP ${response.status}`);
+    if (!response.ok) throw new Error(`Scheduled ${refresh} refresh failed: HTTP ${response.status}`);
     const { refreshed } = await response.json();
-    console.log(`Refreshed forecasts for ${refreshed} nationalities`);
+    console.log(`Refreshed ${refresh} weather for ${refreshed} nationalities`);
   },
 };

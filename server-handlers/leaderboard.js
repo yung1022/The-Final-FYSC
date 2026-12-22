@@ -199,9 +199,12 @@ async function weatherForNation(nation, now = Date.now()) {
   };
   if (snapshotUsable) {
     merged.forecast = snapshot.forecast;
-    merged.hourlyForecast = snapshot.hourlyForecast || generated.hourlyForecast;
+    merged.hourlyForecast = mergeCurrentHourForecast(
+      generated.hourlyForecast,
+      snapshot.hourlyForecast,
+      current,
+    );
     merged.alerts = snapshot.alerts || generated.alerts;
-    syncDailyHighsWithHourly(merged);
   }
   return merged;
 }
@@ -401,13 +404,12 @@ function perturbForecast(weather, seed) {
     }
     day.rainChancePct = clampIndex(day.rainChancePct + Math.round(random.gaussian(0, 2.5)), 0, 95);
   }
-  for (const point of weather.hourlyForecast || []) {
+  for (const [hourIndex, point] of (weather.hourlyForecast || []).entries()) {
     point.temperatureC += Math.round(random.gaussian(0, 0.4));
     point.rainChancePct = clampIndex(point.rainChancePct + Math.round(random.gaussian(0, 2)), 0, 95);
-    // Hourly condition drift: ~15% of hours shift one step along the
-    // wet/dry ladder, and the icon + label follow so the displayed weather
-    // image actually changes between refreshes.
-    if (random() < 0.15 && ['sunny', 'partlyCloudy', 'cloudy'].includes(point.condition)) {
+    // Keep later hours' icons/conditions intact; the current hour receives
+    // deterministic visible weather drift only through refresh=current.
+    if (hourIndex > 0 && random() < 0.15 && ['sunny', 'partlyCloudy', 'cloudy'].includes(point.condition)) {
       const drift = random() < 0.5 ? -1 : 1;
       const newIndex = clampIndex(ladder.indexOf(point.condition) + drift, 0, ladder.length - 1);
       point.condition = ladder[newIndex];
@@ -430,8 +432,99 @@ function perturbForecast(weather, seed) {
   syncDailyHighsWithHourly(weather);
 }
 
+// Nudge the live observation once per UTC hour. On an hour boundary, advance
+// the condition by one step from the previous observation so its HKO icon has
+// a visible, small change. Repeated refreshes within that hour keep the same
+// condition; later hourly forecast points remain untouched.
+function perturbCurrentHour(weather, nationId, now, previous = null) {
+  const current = weather.current;
+  const point = weather.hourlyForecast && weather.hourlyForecast[0];
+  if (!current || !point) return weather;
+
+  const hourStart = Math.floor(now / 3600000) * 3600000;
+  // Change the current value from the underlying hourly baseline, not from the
+  // previously nudged snapshot; this prevents drift on repeated refreshes.
+  const random = createAdvancedRandom(`${nationId}|current-hour:${hourStart}`);
+  const ladder = ['sunny', 'partlyCloudy', 'cloudy', 'rain'];
+  const previousCurrent = previous && previous.current;
+  const previousHour = Date.parse(previous && (previous.currentGeneratedAt || previous.generatedAt));
+  const sameHour = Number.isFinite(previousHour)
+    && Math.floor(previousHour / 3600000) === Math.floor(now / 3600000);
+  if (sameHour && previousCurrent && ladder.includes(previousCurrent.condition)) {
+    // Duplicate refreshes in an hour must be idempotent.
+    current.condition = previousCurrent.condition;
+  } else {
+    // Advance from the last saved observation at each hour boundary. This
+    // guarantees a small visible current-hour icon change instead of hoping
+    // the generated forecast happens to differ.
+    const priorCondition = previousCurrent && ladder.includes(previousCurrent.condition)
+      ? previousCurrent.condition
+      : point.condition;
+    if (ladder.includes(priorCondition)) {
+      const direction = random() < 0.5 ? -1 : 1;
+      let nextIndex = clampIndex(ladder.indexOf(priorCondition) + direction, 0, ladder.length - 1);
+      if (nextIndex === ladder.indexOf(priorCondition)) {
+        nextIndex = clampIndex(ladder.indexOf(priorCondition) - direction, 0, ladder.length - 1);
+      }
+      current.condition = ladder[nextIndex];
+    }
+  }
+
+  const baselineTemperature = Number(point.temperatureC);
+  if (sameHour && Number.isFinite(Number(previousCurrent && previousCurrent.temperatureC))) {
+    current.temperatureC = Math.round(Number(previousCurrent.temperatureC));
+  } else if (Number.isFinite(baselineTemperature)) {
+    // Also guarantee a small hourly temperature change while keeping refreshes
+    // within the same UTC hour stable.
+    current.temperatureC = Math.round(baselineTemperature + (random() < 0.5 ? -1 : 1));
+  }
+
+  const labels = { sunny: 'Sunny', partlyCloudy: 'Sunny Periods', cloudy: 'Cloudy', rain: 'Rain' };
+  const isNight = current.period === 'night' || (new Date(now).getUTCHours() < 6 || new Date(now).getUTCHours() >= 18);
+  current.label = current.condition === 'rain'
+    ? `${(current.rainIntensity || 'light')[0].toUpperCase()}${(current.rainIntensity || 'light').slice(1)} rain`
+    : labels[current.condition] || current.label;
+  if (current.condition !== 'rain') current.rainIntensity = null;
+  current.iconCode = current.condition === 'rain'
+    ? ({ light: 62, moderate: 63, heavy: 64 }[current.rainIntensity || 'light'])
+    : (isNight
+      ? { sunny: moonNightIcon(now), partlyCloudy: 77, cloudy: 76 }
+      : { sunny: 50, partlyCloudy: 52, cloudy: 60 })[current.condition] || current.iconCode;
+  current.iconUrl = `https://www.hko.gov.hk/images/HKOWxIconOutline/pic${current.iconCode}.png`;
+
+  Object.assign(point, {
+    condition: current.condition,
+    label: current.label,
+    iconCode: current.iconCode,
+    iconUrl: current.iconUrl,
+    temperatureC: current.temperatureC,
+  });
+  return weather;
+}
+
 // Recompute every daily card's temperature as the maximum of the hourly
 // points displayed for that day (grouped by dayOffset).
+function mergeCurrentHourForecast(generatedHourly, savedHourly, current) {
+  const savedByTimestamp = new Map(
+    (Array.isArray(savedHourly) ? savedHourly : []).map((point) => [point.timestamp, point]),
+  );
+  return generatedHourly.map((point, index) => {
+    if (index === 0 && current) {
+      return {
+        ...point,
+        condition: current.condition || point.condition,
+        label: current.label || point.label,
+        iconCode: current.iconCode || point.iconCode,
+        iconUrl: current.iconUrl || point.iconUrl,
+        temperatureC: Number.isFinite(Number(current.temperatureC))
+          ? Math.round(Number(current.temperatureC))
+          : point.temperatureC,
+      };
+    }
+    return savedByTimestamp.get(point.timestamp) || point;
+  });
+}
+
 function syncDailyHighsWithHourly(weather) {
   const hourly = Array.isArray(weather.hourlyForecast) ? weather.hourlyForecast : [];
   if (!hourly.length) return;
@@ -750,6 +843,7 @@ async function handler(req, res) {
           }
           const weather = getNationWeather(nation, refreshedAt);
           if (mode === 'current') {
+            perturbCurrentHour(weather, nation.id, refreshedAt, previous);
             weather.currentGeneratedAt = weather.generatedAt;
             weather.forecastGeneratedAt = previous ? previous.generatedAt : weather.generatedAt;
             weather.forecastValidUntil = previous ? previous.validUntil : weather.forecastValidUntil;
@@ -763,7 +857,13 @@ async function handler(req, res) {
               forecastGeneratedAt: previous ? previous.generatedAt : weather.generatedAt,
               forecastValidUntil: previous ? previous.validUntil : weather.forecastValidUntil,
               forecast: previous ? previous.forecast : weather.forecast,
-              hourlyForecast: previous ? previous.hourlyForecast : weather.hourlyForecast,
+              // Refresh only the current-hour point; later forecast hours remain
+              // byte-for-byte as saved until the next forecast refresh.
+              hourlyForecast: mergeCurrentHourForecast(
+                weather.hourlyForecast,
+                previous && previous.hourlyForecast,
+                weather.current,
+              ),
               alerts: previous ? previous.alerts : weather.alerts,
               current: weather.current,
               territories: refreshedTerritories,
@@ -1003,3 +1103,4 @@ async function handler(req, res) {
 module.exports = handler;
 module.exports.getWeatherForNation = weatherForNation;
 module.exports.attachTerritories = attachTerritories;
+module.exports.perturbCurrentHour = perturbCurrentHour;
