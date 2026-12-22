@@ -193,7 +193,11 @@ const CONNECT_WORDS = [
 function makeConnectId() {
   const words = Array.from({ length: 3 }, () => CONNECT_WORDS[crypto.randomInt(CONNECT_WORDS.length)]);
   const suffix = crypto.randomInt(256).toString(10);
-  return words.join('') + suffix;
+  // Store the id with spaces between the words. A single 12-char alphanumeric
+  // token (even a word blob) still trips YouTube chat's link/key spam filter;
+  // separate short words read as plain text and pass. normalizeConnectId
+  // strips spaces, so lookups and the canonical Firebase key are unchanged.
+  return words.join(' ') + suffix;
 }
 
 /**
@@ -203,10 +207,12 @@ function makeConnectId() {
  * strip the delimiters back out.
  */
 function formatConnectId(connectId) {
-  // Word-based ids read as normal chat text, so they pass YouTube's spam
-  // filter as-is. Any legacy hex id (e.g. A1B2C3D4E5F6) still gets dash-grouped
-  // to give it a chance of surviving the filter.
-  const clean = String(connectId ?? '').replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+  // Word-based ids keep their spaces: a single 12-char alphanumeric blob trips
+  // YouTube chat's link/key filter, but spaced words read as plain text.
+  // Any legacy hex id (e.g. A1B2C3D4E5F6) still gets dash-grouped instead.
+  const raw = String(connectId ?? '');
+  if (raw.includes(' ')) return raw.toUpperCase();
+  const clean = raw.replace(/[^0-9A-Za-z]/g, '').toUpperCase();
   if (/^[0-9A-F]+$/.test(clean) && clean.length >= 8) return clean.replace(/(.{4})(?=.)/g, '$1-');
   return clean;
 }
