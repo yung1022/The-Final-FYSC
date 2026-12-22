@@ -90,6 +90,10 @@
       const chaser = rankedEntries[index + 1];
       const defenderValue = offlineGrowth.displayedSubscribers(defender, unixTime);
       const chaserValue = offlineGrowth.displayedSubscribers(chaser, unixTime);
+      const gap = Math.abs(defenderValue - chaserValue);
+
+      // An exact tie at zero subscribers is not a real duel.
+      if (gap === 0 && (defenderValue === 0 || chaserValue === 0)) continue;
 
       duels.push({
         defender,
@@ -98,7 +102,7 @@
         chaserRank: index + RANK_OFFSET + 1,
         defenderValue,
         chaserValue,
-        gap: Math.abs(defenderValue - chaserValue),
+        gap,
         etaSeconds: crossoverSeconds(chaser, defender, unixTime),
       });
     }

@@ -93,7 +93,12 @@
           const list = Array.isArray(entries) ? entries : [];
           const ranked = [...list].sort((a,b) => displayed(b) - displayed(a));
           const total = ranked.reduce((sum, entry) => sum + displayed(entry), 0);
-          const growth = ranked.reduce((sum, entry) => sum + finite(entry.growth), 0);
+          // Combined growth is the amount still pending offline accrual, not the
+          // original snapshot total. Subtract accrued growth to avoid overstating it.
+          const growth = ranked.reduce((sum, entry) => {
+            const totalGrowth = finite(entry.growth);
+            return sum + Math.max(0, totalGrowth - accrued(totalGrowth, finite(entry.offlineduration)));
+          }, 0);
           const videos = ranked.reduce((sum, entry) => sum + finite(entry.video), 0);
           const shorts = ranked.reduce((sum, entry) => sum + finite(entry.short), 0);
 
