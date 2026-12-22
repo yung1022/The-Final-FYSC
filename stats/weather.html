@@ -355,7 +355,8 @@
             heat.data[pixel] = color[0];
             heat.data[pixel + 1] = color[1];
             heat.data[pixel + 2] = color[2];
-            heat.data[pixel + 3] = Math.round(normalized * 220);
+            // Keep the palette vivid; fade only values below the old 1% cutoff.
+            heat.data[pixel + 3] = probability < 1 ? 0 : 255;
           }
         }
         context.putImageData(heat, Math.round(pad.left * ratio), Math.round(pad.top * ratio));
