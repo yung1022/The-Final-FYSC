@@ -213,7 +213,16 @@
 
       function formatDate(value, options) {
         const date = validDate(value);
-        return date ? date.toLocaleDateString(undefined, options) : 'Date unavailable';
+        return date ? date.toLocaleDateString(undefined, options) : '—';
+      }
+
+      function forecastDate(day) {
+        const date = validDate(day.date);
+        if (date) return date;
+        const dayOffset = Number(day.dayOffset);
+        if (!Number.isInteger(dayOffset) || dayOffset < 0) return null;
+        const today = new Date();
+        return new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + dayOffset, 12));
       }
 
       function setText(id, value) { document.getElementById(id).textContent = value; }
@@ -347,7 +356,7 @@
         // Day/month axis; Sundays in red like HKO's charts.
         series.forEach((day, dayIndex) => {
           const x = pad.left + (dayIndex + 0.5) * columnWidth;
-          const date = validDate(day.date ? `${day.date}T12:00:00Z` : null);
+          const date = forecastDate(day);
           const isSunday = date && date.getUTCDay() === 0;
           context.fillStyle = isSunday ? '#e57373' : '#a3b8c5';
           context.textAlign = 'center';
@@ -592,7 +601,10 @@
           card.className = 'day';
           const date = document.createElement('div');
           date.className = 'day-date';
-          date.textContent = day.dayOffset === 0 ? 'Today' : formatDate(day.date ? `${day.date}T12:00:00Z` : null, { weekday:'short', month:'short', day:'numeric', timeZone:'UTC' });
+          const forecastDayDate = forecastDate(day);
+          date.textContent = day.dayOffset === 0 ? 'Today' : forecastDayDate
+            ? formatDate(forecastDayDate, { weekday:'short', month:'short', day:'numeric', timeZone:'UTC' })
+            : `Day ${Number(day.dayOffset) + 1}`;
           const icon = document.createElement('img');
           icon.className = 'day-icon';
           icon.loading = 'lazy';
