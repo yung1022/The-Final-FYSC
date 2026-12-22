@@ -323,17 +323,42 @@
           context.fillText(`${temp}°`, pad.left - 6, y);
         }
 
-        // Probability strips: one column per day, bins tinted by probability.
-        series.forEach((day, dayIndex) => {
-          const x = pad.left + dayIndex * columnWidth;
-          for (const bin of day.distribution) {
-            if (bin.probabilityPct < 1) continue;
-            context.fillStyle = probabilityPalette(bin.probabilityPct, maxPct);
-            const yTop = yAt(bin.tempC + 0.5);
-            const yBottom = yAt(bin.tempC - 0.5);
-            context.fillRect(x, yTop, columnWidth + 0.5, yBottom - yTop);
-          }
+        // Smoothly interpolate the probability field between days and 1°C bins
+        // so the colored forecast appears as a continuous contour, not blocky strips.
+        const heatWidth = Math.max(1, Math.ceil(plotWidth * ratio));
+        const heatHeight = Math.max(1, Math.ceil(plotHeight * ratio));
+        const heat = context.createImageData(heatWidth, heatHeight);
+        const colorTable = Array.from({ length: 256 }, (_, index) => {
+          const css = probabilityPalette((index / 255) * maxPct, maxPct);
+          return css.match(/\d+/g).slice(0, 3).map(Number);
         });
+        const sampleDistribution = (distribution, temp) => {
+          const position = temp - distribution[0].tempC;
+          const lowerIndex = Math.max(0, Math.min(distribution.length - 1, Math.floor(position)));
+          const upperIndex = Math.min(distribution.length - 1, lowerIndex + 1);
+          const fraction = Math.max(0, Math.min(1, position - lowerIndex));
+          return distribution[lowerIndex].probabilityPct * (1 - fraction) +
+            distribution[upperIndex].probabilityPct * fraction;
+        };
+        for (let py = 0; py < heatHeight; py += 1) {
+          const temp = high - ((py + 0.5) / heatHeight) * (high - low);
+          const dailyValues = series.map((day) => sampleDistribution(day.distribution, temp));
+          for (let px = 0; px < heatWidth; px += 1) {
+            const dayPosition = ((px + 0.5) / heatWidth) * (series.length - 1);
+            const firstDay = Math.floor(dayPosition);
+            const secondDay = Math.min(series.length - 1, firstDay + 1);
+            const dayFraction = dayPosition - firstDay;
+            const probability = dailyValues[firstDay] * (1 - dayFraction) + dailyValues[secondDay] * dayFraction;
+            const normalized = maxPct > 0 ? Math.max(0, Math.min(1, probability / maxPct)) : 0;
+            const color = colorTable[Math.round(normalized * 255)];
+            const pixel = (py * heatWidth + px) * 4;
+            heat.data[pixel] = color[0];
+            heat.data[pixel + 1] = color[1];
+            heat.data[pixel + 2] = color[2];
+            heat.data[pixel + 3] = Math.round(normalized * 220);
+          }
+        }
+        context.putImageData(heat, Math.round(pad.left * ratio), Math.round(pad.top * ratio));
 
         // Draw a softened curve through the daily probability estimates instead
         // of connecting each day with sharp, pointy line segments.
