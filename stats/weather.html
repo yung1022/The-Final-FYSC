@@ -539,9 +539,10 @@
           });
           const data = await response.json().catch(() => ({}));
           const territory = territories.find((item) => item.id === territoryId);
-          document.getElementById('residence-status').textContent = response.ok
-            ? `You now live in ${territory?.name || territoryId}. Sub boost is based on this area's weather.`
-            : (data.error || 'Could not set residence — connect Discord first.');
+          if (!response.ok) throw new Error(data.error || 'Could not set residence — connect Discord first.');
+          accountInfo = accountInfo ? { ...accountInfo, residence: data.residence } : accountInfo;
+          document.getElementById('residence-status').textContent = `You now live in ${territory?.name || territoryId}. Sub boost is based on this area's weather.`;
+          renderResidenceControls(accountInfo?.residence, accountInfo?.membership, Boolean(accountInfo));
         } finally {
           button.disabled = false;
         }
@@ -866,7 +867,6 @@
             selectedNationId = data.nation.id;
             select.value = selectedNationId;
             render(data.weather);
-            loadAccount();
           } else if (Array.isArray(data.nations) && data.nations.length) {
             const first = data.nations.find((nation) => nation.id === selectedNationId)
               || data.nations.find((nation) => nation.id === 'default')
@@ -952,8 +952,19 @@
       });
       window.addEventListener('resize', () => drawTemperatureChart(hourlyPoints));
 
-      loadWeather();
-      setInterval(loadWeather, 60000);
+      async function initializeWeather() {
+        await loadAccount();
+        // Unless the visitor explicitly chose a nation or is viewing another
+        // user's profile, open their own membership so residence controls are
+        // immediately available for their own nation's territories.
+        if (!selectedNationId && !focusedUserId && accountInfo?.membership) {
+          selectedNationId = accountInfo.membership;
+        }
+        await loadWeather();
+        setInterval(loadWeather, 60000);
+      }
+
+      initializeWeather();
     </script>
   </body>
 </html>

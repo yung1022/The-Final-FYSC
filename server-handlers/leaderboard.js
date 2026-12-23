@@ -546,6 +546,7 @@ async function handleNationality(req, res) {
     const userId = session?.discordUserId ? String(session.discordUserId) : null;
     if (userId) await ensureDefaultMembership(userId);
     const state = await readState();
+    const ownerNation = userId ? getNationForOwner(state, userId) : null;
     const nations = Object.values(state.nations).map((nation) => ({
       id: nation.id,
       name: nation.name,
@@ -568,7 +569,9 @@ async function handleNationality(req, res) {
       account = {
         userId,
         username: session.discordUsername || null,
-        membership,
+        // Nation owners are treated as members of their own nation for
+        // residence/weather controls, even if their stored membership is default.
+        membership: ownedNation?.id || membership,
         residence: state.residences?.[userId] || null,
         ownedNationId: ownedNation?.id || null,
         subscriberCount,
@@ -722,7 +725,9 @@ async function handleNationality(req, res) {
     if (body.action === 'set-residence' || body.action === 'move-residence') {
       const territoryId = String(body.territoryId || '');
       const { result } = await mutateState((state) => {
-        const nationId = state.memberships[userId] || DEFAULT_NATION_ID;
+        const membership = state.memberships[userId] || DEFAULT_NATION_ID;
+        const ownerNation = getNationForOwner(state, userId);
+        const nationId = ownerNation?.id || membership;
         const nation = state.nations[nationId] || state.nations[DEFAULT_NATION_ID];
         // Validate the territory belongs to the user's OWN nation — you can
         // only live in an area of a nation you are a member of.
@@ -915,7 +920,9 @@ async function handler(req, res) {
       const requestedNationId = url.searchParams.get('nationId');
       const nationDirectory = Object.values(state.nations).map((nation) => ({ id: nation.id, name: nation.name }));
       if (userId) {
-        const nationId = state.memberships[userId] || DEFAULT_NATION_ID;
+        const membership = state.memberships[userId] || DEFAULT_NATION_ID;
+        const ownerNation = getNationForOwner(state, userId);
+        const nationId = ownerNation?.id || membership;
         const nation = state.nations[nationId] || state.nations[DEFAULT_NATION_ID];
         sendJson(res, 200, {
           userId,
