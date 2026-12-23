@@ -2,6 +2,7 @@ const { offlineGrowthAt, currentUnixTime } = require('../../../lib/offline-growt
 const { findTerritory } = require('../../../lib/nationality-weather');
 const { getWeatherForNation, attachTerritories } = require('../../leaderboard');
 const { readState } = require('../../../lib/nationality-store');
+const configuredPostCommands = require('./commands.json');
 
 const MIN_YT_GROWTH = 1000;
 const MAX_YT_GROWTH = 5000;
@@ -14,6 +15,22 @@ const WEATHER_GROWTH_MULTIPLIERS = {
   thunderstorm: 1.25,
   blizzard: 1.4,
 };
+function getPostCommands(commands = configuredPostCommands) {
+  if (!Array.isArray(commands) || commands.length === 0) {
+    throw new Error('Post commands JSON must contain a non-empty array');
+  }
+  const seenIds = new Set();
+  return commands.map((command) => {
+    const id = String(command?.id ?? '').trim();
+    const name = String(command?.name ?? '').trim();
+    const multiplier = Number(command?.multiplier);
+    if (!id || !name || !Number.isFinite(multiplier) || multiplier <= 0 || seenIds.has(id)) {
+      throw new Error('Each post command needs a unique id, name, and positive multiplier');
+    }
+    seenIds.add(id);
+    return { id, name, multiplier };
+  });
+}
 
 function sanitizeNumber(value, fallback = 0) {
   const numeric = Number(value ?? fallback);
@@ -142,13 +159,26 @@ module.exports = async function handler(req, res) {
       return;
     }
 
+    const commands = getPostCommands();
+    const commandId = String(url.searchParams.get('commandId') || 'default').trim();
+    const command = commands.find((item) => item.id === commandId);
+    if (!command) {
+      res.writeHead(400);
+      res.end(JSON.stringify({
+        error: 'Unknown commandId',
+        commandId,
+        availableCommands: commands,
+      }));
+      return;
+    }
+
     const now = currentUnixTime();
     const previousYtGrowth = sanitizeNumber(user.ytgrowth, 0);
     const previousTempsub = sanitizeNumber(user.tempsub, 0);
     const previousOfflineduration = sanitizeNumber(user.ytofflineduration, now);
     const baseGrowth = MIN_YT_GROWTH + Math.random() * (MAX_YT_GROWTH - MIN_YT_GROWTH);
     const weatherBoost = await weatherGrowthMultiplier(user.userId);
-    const addedGrowth = Math.round(baseGrowth * weatherBoost.multiplier * 100) / 100;
+    const addedGrowth = Math.round(baseGrowth * command.multiplier * weatherBoost.multiplier * 100) / 100;
     const tempSubGain = offlineGrowthAt(previousYtGrowth, previousOfflineduration, now);
 
     const next = {
@@ -167,6 +197,10 @@ module.exports = async function handler(req, res) {
     res.end(JSON.stringify({
       channelId,
       userId: user.userId,
+      commandId: command.id,
+      commandName: command.name,
+      commandMultiplier: command.multiplier,
+      availableCommands: commands,
       addedGrowth,
       weatherBoost: weatherBoost.multiplier !== 1 ? { multiplier: weatherBoost.multiplier, condition: weatherBoost.condition, territory: weatherBoost.territory } : null,
       boostNote: weatherBoost.reason === 'no-residence'
@@ -188,3 +222,5 @@ module.exports = async function handler(req, res) {
     }));
   }
 };
+
+module.exports.getPostCommands = getPostCommands;
