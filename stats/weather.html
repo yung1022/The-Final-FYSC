@@ -13,6 +13,11 @@
       body { margin:0; min-height:100vh; background:radial-gradient(ellipse at 70% 0,#294850 0,#10232c 32%,#08141b 78%); color:var(--ink); font-family:"Manrope",sans-serif; }
       .shell { width:min(1120px,calc(100% - 32px)); margin:auto; padding:32px 0 52px; }
       header { display:flex; justify-content:space-between; align-items:flex-end; gap:20px; margin-bottom:22px; }
+      .header-actions { display:grid; justify-items:end; gap:10px; }
+      .account-badge { padding:8px 12px; border:1px solid var(--line); border-radius:7px; background:rgba(16,35,44,.9); color:var(--muted); font-size:12px; text-align:right; }
+      .account-badge.connected { border-color:rgba(154,226,193,.55); color:var(--green); }
+      .account-name { display:block; color:var(--ink); font-size:13px; font-weight:800; }
+      .account-id { display:block; margin-top:2px; font-size:10px; }
       .eyebrow { color:var(--cyan); font-size:11px; font-weight:800; letter-spacing:.14em; text-transform:uppercase; }
       h1 { margin:6px 0 0; font-size:clamp(34px,6vw,62px); line-height:.98; text-transform:uppercase; }
       nav { display:flex; flex-wrap:wrap; gap:8px; }
@@ -69,14 +74,20 @@
       .prob-chart-wrap canvas { display:block; width:100%; min-width:720px; height:220px; }
       .probability-legend { display:flex; align-items:center; gap:8px; margin-top:6px; color:var(--muted); font-size:11px; flex-wrap:wrap; }
       .legend-scale { width:160px; height:12px; border-radius:3px; background:linear-gradient(90deg,#1e4bd8 0 10%,#2874df 10% 20%,#3f8fe0 20% 30%,#43b8d0 30% 40%,#57c9a8 40% 50%,#ffd94a 50% 60%,#f6b33c 60% 70%,#f08c2e 70% 80%,#d8352a 80% 90%,#8e1fb0 90% 100%); }
-      .map-and-satellite { display:grid; grid-template-columns:minmax(240px,340px) minmax(0,1fr); gap:16px; align-items:stretch; }
-      @media (max-width:760px) { .map-and-satellite { grid-template-columns:1fr; } }
-      .territory-map { position:relative; aspect-ratio:4/3; border:1px solid var(--line); border-radius:8px; background:linear-gradient(160deg,#123244,#0b1c28); overflow:hidden; }
+      .map-and-satellite { display:grid; grid-template-columns:minmax(280px,.82fr) minmax(0,1.18fr); gap:20px; align-items:start; }
+      .map-and-satellite > * { min-width:0; width:100%; }
+      .territory-map { position:relative; width:100%; min-width:0; aspect-ratio:4/3; align-self:start; border:1px solid var(--line); border-radius:8px; background:linear-gradient(160deg,#123244,#0b1c28); overflow:hidden; }
+      .area-picker { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:8px; margin-top:-4px; }
+      .area-option { max-width:100%; padding:8px 12px; border:1px solid var(--line); border-radius:999px; background:#10232c; color:var(--ink); font:600 12px "Manrope",sans-serif; cursor:pointer; }
+      .area-option:hover { border-color:var(--cyan); }
+      .area-option.selected { border-color:var(--cyan); background:rgba(119,220,232,.18); color:var(--cyan); }
+      .area-option[aria-pressed="true"]::before { content:"✓ "; }
+      @media (max-width:900px) { .map-and-satellite { grid-template-columns:minmax(0,1fr); } .area-picker { grid-column:auto; margin-top:0; } }
       .territory-blob { position:absolute; border-radius:50%; border:2px solid rgba(163,184,197,.5); background:rgba(119,220,232,.08); cursor:pointer; transition:background .2s ease; padding:0; color:inherit; font:inherit; }
       .territory-blob:hover { background:rgba(119,220,232,.2); }
       .territory-blob.selected { border-color:#77dce8; background:rgba(119,220,232,.28); }
       .territory-blob .blob-label { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); font-size:9px; pointer-events:none; white-space:nowrap; }
-      .satellite-panel { border:1px solid var(--line); border-radius:8px; background:rgba(16,35,44,.78); padding:12px; }
+      .satellite-panel { min-width:0; align-self:start; border:1px solid var(--line); border-radius:8px; background:rgba(16,35,44,.78); padding:12px; }
       .satellite-head { display:flex; justify-content:space-between; align-items:baseline; gap:10px; margin-bottom:8px; }
       #satellite-title { font-weight:700; }
       .satellite-canvas { width:100%; aspect-ratio:16/9; display:block; border-radius:6px; }
@@ -89,6 +100,8 @@
       @media (max-width:760px) { .forecast.extended { grid-template-columns:repeat(2,1fr); } }
       @media (max-width:760px) {
         header { align-items:flex-start; flex-direction:column; }
+        .header-actions { justify-items:start; width:100%; }
+        .account-badge { text-align:left; }
         .toolbar { align-items:flex-start; flex-direction:column; }
         .current { grid-template-columns:1fr 1fr; }
         .current-main { grid-column:1 / -1; }
@@ -102,7 +115,10 @@
     <main class="shell">
       <header>
         <div><span class="eyebrow">Live nation conditions</span><h1>Weather</h1></div>
-        <nav><a id="weather-login" href="#">Connect Discord</a><a href="/stats">Stats</a><a href="/stats/nationality.html">Nationalities</a><a href="/stats/battles.html">Battles</a><a href="/stats/global.html">Global</a></nav>
+        <div class="header-actions">
+          <div id="account-badge" class="account-badge" role="status" aria-live="polite">Checking Discord connection…</div>
+          <nav><a id="weather-login" href="#">Connect Discord</a><a href="/stats">Stats</a><a href="/stats/nationality.html">Nationalities</a><a href="/stats/battles.html">Battles</a><a href="/stats/global.html">Global</a></nav>
+        </div>
       </header>
 
       <div class="toolbar">
@@ -121,6 +137,7 @@
             <button id="set-residence" type="button" class="residence-button">Set as residence</button>
             <div id="residence-status" class="residence-status"></div>
           </div>
+          <div id="area-picker" class="area-picker" role="group" aria-label="Choose an area"></div>
         </div>
       </section>
 
@@ -424,13 +441,25 @@
           label.className = 'blob-label';
           label.textContent = territory.name;
           blob.append(label);
-          blob.addEventListener('click', () => {
-            selectedTerritoryId = territory.id;
-            renderTerritoryView(territories);
-          });
+          blob.addEventListener('click', () => selectTerritory(territory.id));
           blob.title = territory.name;
           return blob;
         }));
+        const picker = document.getElementById('area-picker');
+        picker.replaceChildren(...territoryList.map((territory) => {
+          const option = document.createElement('button');
+          option.type = 'button';
+          option.className = `area-option${territory.id === selectedId ? ' selected' : ''}`;
+          option.setAttribute('aria-pressed', territory.id === selectedId ? 'true' : 'false');
+          option.textContent = territory.name;
+          option.addEventListener('click', () => selectTerritory(territory.id));
+          return option;
+        }));
+      }
+
+      function selectTerritory(territoryId) {
+        selectedTerritoryId = territoryId;
+        renderTerritoryView(territories);
       }
 
       // Satellite image renderer: draws the synthetic frame so clouds, rain
@@ -543,30 +572,62 @@
           accountInfo = accountInfo ? { ...accountInfo, residence: data.residence } : accountInfo;
           document.getElementById('residence-status').textContent = `You now live in ${territory?.name || territoryId}. Sub boost is based on this area's weather.`;
           renderResidenceControls(accountInfo?.residence, accountInfo?.membership, Boolean(accountInfo));
+        } catch (error) {
+          document.getElementById('residence-status').textContent = error.message || 'Could not update your residence.';
         } finally {
           button.disabled = false;
         }
+      }
+
+      function renderAccountBadge(accountCheckFailed = false) {
+        const badge = document.getElementById('account-badge');
+        const login = document.getElementById('weather-login');
+        if (!accountInfo) {
+          badge.classList.remove('connected');
+          badge.textContent = accountCheckFailed ? 'Could not verify Discord connection' : 'Not connected · browsing as guest';
+          login.textContent = 'Connect Discord';
+          return;
+        }
+        badge.classList.add('connected');
+        badge.replaceChildren();
+        const name = document.createElement('span');
+        name.className = 'account-name';
+        name.textContent = `Connected as ${accountInfo.username || 'Discord user'}`;
+        const id = document.createElement('span');
+        id.className = 'account-id';
+        id.textContent = `Discord ID · ${accountInfo.userId}`;
+        badge.append(name, id);
+        login.textContent = 'Switch Discord account';
       }
 
       function renderResidenceControls(residence, membershipNationId, signedIn) {
         const button = document.getElementById('set-residence');
         const status = document.getElementById('residence-status');
         const territory = territories.find((item) => item.id === selectedTerritoryId);
+        const login = document.getElementById('weather-login');
         if (!signedIn) {
           button.hidden = true;
-          status.textContent = 'Connect Discord to choose a residence.';
+          status.replaceChildren();
+          const note = document.createElement('span');
+          note.textContent = 'Connect Discord to choose a residence.';
+          const link = document.createElement('a');
+          link.href = login.href;
+          link.textContent = ' Connect Discord';
+          status.append(note, link);
           return;
         }
         button.hidden = false;
         const isOwnNation = !membershipNationId || territory?.nationId === membershipNationId;
-        button.disabled = !isOwnNation;
+        button.disabled = !isOwnNation || !territory || residence?.territoryId === selectedTerritoryId;
         button.textContent = residence?.territoryId === selectedTerritoryId
           ? 'Current residence'
           : isOwnNation ? 'Set as residence'
-            : `Owned by ${territories.find((item) => item.id === selectedTerritoryId)?.nationId || 'another nation'}`;
-        status.textContent = residence
-          ? `You live in ${residence.territoryId}.`
-          : 'No residence set — posting earns no weather boost until you pick an area.';
+            : 'Choose an area in your nation';
+        status.textContent = !isOwnNation
+          ? `Your residence belongs to ${residence?.nationId || membershipNationId}. Change the Nation selector to your own nation to pick this area.`
+          : residence
+            ? `You live in ${residence.territoryId}. Select an area on the map or use the area buttons below to move.`
+            : 'No residence set — select an area on the map or use the area buttons below.';
       }
 
       function renderTerritoryView(territoryList) {
@@ -835,18 +896,30 @@
       let accountInfo = null;
 
       async function loadAccount() {
+        let accountCheckFailed = false;
         try {
           const response = await apiFetch('/api/leaderboard/nationality', { cache: 'no-store' });
+          if (!response.ok) throw new Error(`Account check returned HTTP ${response.status}`);
           const data = await response.json();
           accountInfo = data.account || null;
         } catch (error) {
+          accountCheckFailed = true;
           accountInfo = null;
         }
+        renderAccountBadge(accountCheckFailed);
         renderTerritoryView(territories);
       }
 
       document.getElementById('set-residence').addEventListener('click', () => {
         if (selectedTerritoryId) setResidence(selectedTerritoryId);
+      });
+
+      document.getElementById('nation-select').addEventListener('change', () => {
+        selectedNationId = select.value;
+        focusedUserId = '';
+        isInitialLoad = false;
+        loadWeather();
+        loadAccount();
       });
 
       async function loadWeather() {

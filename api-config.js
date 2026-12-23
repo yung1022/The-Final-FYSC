@@ -2,70 +2,35 @@
 // OAuth links use the Worker too, while returnTo points back to this frontend.
 (function () {
   var workerOrigin = 'https://the-final-fysc-api.curtisyung1022.workers.dev';
-  // The local sample host (dev-server.py) serves its own /api endpoints AND a
-  // sample-only probe the real Worker never serves. The probe runs ASYNC (a
-  // synchronous XHR here froze the whole page while the single-threaded dev
-  // server worked), and every API fetch simply waits for the decision first.
-  var routingReady = null;
-  var sampleOrigin = null;
-  function detectRouting() {
-    if (routingReady) return routingReady;
-    // IMPORTANT: probe via nativeFetch — calling window.fetch here would
-    // re-enter this shim and recurse until the stack overflows. Absolute
-    // URL so the probe never resolves against a cross-origin input. The
-    // probe races a 1.5s timeout: if the sample host is slow or unreachable
-    // we default to Worker routing instead of stalling every API call.
-    var probe = nativeFetch(window.location.origin + '/api/sample-probe', { cache: 'no-store' })
-      .then(function (response) {
-        if (!response.ok) return null;
-        return response.json().catch(function () { return null; });
-      })
-      .then(function (body) {
-        if (body && body.sample === true) sampleOrigin = window.location.origin;
-      })
-      .catch(function () { /* not the sample host; keep Worker routing */ });
-    var timeout = new Promise(function (resolve) { setTimeout(resolve, 1500); });
-    routingReady = Promise.race([probe, timeout]);
-    return routingReady;
-  }
+  var hostname = window.location.hostname;
+  var isLocalHost = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
+  var apiOrigin = isLocalHost ? window.location.origin : workerOrigin;
+  var nativeFetch = window.fetch.bind(window);
   window.FYSC_API_URL = function (path) {
     var rawPath = String(path || '').replace(/^\/+/, '');
     var apiPath = rawPath.startsWith('api/') ? '/' + rawPath : '/api/' + rawPath;
-    var origin = sampleOrigin || workerOrigin;
-    var url = new URL(origin + apiPath);
-    if (url.pathname === '/api/discord/login' && origin === workerOrigin) {
+    var url = new URL(apiOrigin + apiPath);
+    if (url.pathname === '/api/discord/login' && apiOrigin === workerOrigin) {
       url.searchParams.set('returnTo', window.location.pathname + window.location.search);
     }
     return url.toString();
   };
 
-  // Keep even legacy fetch('/api/...') calls on the routed origin, rather than
-  // falling through to a Vercel function or another same-origin API handler.
-  var nativeFetch = window.fetch.bind(window);
+  // Keep production API traffic on the Worker. Local development uses its
+  // own same-origin API routes without a discovery request.
   window.fetch = function (input, options) {
     var requestUrl = input instanceof Request
       ? new URL(input.url)
       : new URL(String(input), window.location.href);
     var isApiPath = requestUrl.pathname === '/api' || requestUrl.pathname.startsWith('/api/');
-    if (!isApiPath) return nativeFetch(input, options);
-    // Wait for the async probe, then route: same-origin on the sample host,
-    // Worker everywhere else.
-    return detectRouting().then(function () {
-      if (sampleOrigin) {
-        // Sample host: every API request lands here, regardless of which
-        // origin the caller named.
-        if (requestUrl.origin === sampleOrigin) return nativeFetch(input, options);
-        var sampleUrl = sampleOrigin + requestUrl.pathname + requestUrl.search;
-        return nativeFetch(input instanceof Request ? new Request(sampleUrl, input) : sampleUrl, options);
-      }
-      var workerUrl = workerOrigin + requestUrl.pathname + requestUrl.search;
-      if (requestUrl.pathname === '/api/discord/login' && requestUrl.origin !== workerOrigin) {
-        var loginUrl = new URL(workerUrl);
-        loginUrl.searchParams.set('returnTo', window.location.pathname + window.location.search);
-        workerUrl = loginUrl.toString();
-      }
-      return nativeFetch(input instanceof Request ? new Request(workerUrl, input) : workerUrl, options);
-    });
+    if (!isApiPath || isLocalHost) return nativeFetch(input, options);
+    var workerUrl = workerOrigin + requestUrl.pathname + requestUrl.search;
+    if (requestUrl.pathname === '/api/discord/login') {
+      var loginUrl = new URL(workerUrl);
+      loginUrl.searchParams.set('returnTo', window.location.pathname + window.location.search);
+      workerUrl = loginUrl.toString();
+    }
+    return nativeFetch(input instanceof Request ? new Request(workerUrl, input) : workerUrl, options);
   };
 
   // OAuth returns with a one-minute signed token in the fragment. Fragments are
