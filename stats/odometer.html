@@ -113,21 +113,19 @@
             return;
           }
 
-          const [entryResponse, leaderboardResponse] = await Promise.all([
-            window.FYSC_FETCH(`/api/leaderboard/${encodeURIComponent(userId)}`, { cache:'no-store' }),
-            window.FYSC_FETCH('/api/leaderboard', { cache:'no-store' })
-          ]);
-          if (!entryResponse.ok) throw new Error(`User API returned HTTP ${entryResponse.status}`);
+          // One request instead of two: the full leaderboard already contains
+          // this user's entry, so the dedicated /api/leaderboard/:id fetch is
+          // redundant and only burns Worker quota.
+          const leaderboardResponse = await window.FYSC_FETCH('/api/leaderboard', { cache:'no-store' });
           if (!leaderboardResponse.ok) throw new Error(`Leaderboard API returned HTTP ${leaderboardResponse.status}`);
 
-          const entryPayload = await entryResponse.json();
           const entriesPayload = await leaderboardResponse.json();
-          const entry = entryPayload && entryPayload.entry ? entryPayload.entry : entryPayload;
-          if (!entry || typeof entry !== 'object') throw new Error('User not found in the leaderboard');
-
           const entries = Array.isArray(entriesPayload) ? entriesPayload : [];
           const ranked = [...entries].sort((a,b) => displayed(b) - displayed(a));
-          const rank = ranked.findIndex(item => String(item.userId || item.id || '') === String(entry.userId || entry.id || userId)) + 1;
+          const index = ranked.findIndex(item => String(item.userId || item.id || '') === String(userId));
+          if (index === -1) throw new Error('User not found in the leaderboard');
+          const entry = ranked[index];
+          const rank = index + 1;
           const value = displayed(entry);
           const leader = ranked.length ? displayed(ranked[0]) : value;
 

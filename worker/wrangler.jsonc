@@ -6,6 +6,6 @@
   "compatibility_date": "2026-12-17",
   "compatibility_flags": ["nodejs_compat", "nodejs_compat_populate_process_env"],
   "triggers": {
-    "crons": ["0 */6 * * *"]
+    "crons": ["0 * * * *"]
   }
 }

@@ -90,12 +90,13 @@
   <body>
     <main class="panel">
       <h1>YouTube Connect</h1>
-      <p>Connect your Discord account first, then generate a connect code. Nightbot later submits the YouTube channel ID.</p>
+      <p>Connect your Discord account first, then generate a connect code. Nightbot later submits the YouTube channel ID. No Discord? Use YouTube-only mode instead — your channel ID becomes your identity.</p>
 
       <div id="status"></div>
 
       <div class="button-row">
         <button id="discord-button" class="button" type="button">Connect Discord</button>
+        <button id="youtube-only-button" class="link-button" type="button">YouTube only (no Discord)</button>
         <a class="link-button" href="/stats">Open stats</a>
       </div>
 
@@ -108,6 +109,7 @@
       const apiUrl = (path) => window.FYSC_API_URL(path);
       const apiFetch = (path, options) => window.FYSC_FETCH(path, options);
       const discordButton = document.getElementById('discord-button');
+      const youtubeOnlyButton = document.getElementById('youtube-only-button');
       const loginUrl = () => apiUrl('/api/discord/login?returnTo=' + encodeURIComponent('/connect/'));
       const result = document.getElementById('result');
       const status = document.getElementById('status');
@@ -145,12 +147,7 @@
 
       loadSession();
 
-      discordButton.addEventListener('click', async () => {
-        if (!session || !session.discordUserId) {
-          window.location.href = loginUrl();
-          return;
-        }
-
+      async function generateCode(youtubeOnly) {
         try {
           result.classList.add('visible');
           result.innerHTML = '<div class="success">Generating connect code…</div>';
@@ -158,6 +155,8 @@
           const response = await apiFetch('/api/connect/generate', {
             method: 'POST',
             credentials: 'omit',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ youtubeOnly: Boolean(youtubeOnly) }),
           });
 
           const data = await response.json();
@@ -166,16 +165,30 @@
           }
 
           const code = data.connectCode || data.connectId;
+          const note = data.youtubeOnly
+            ? '<div class="small">YouTube-only mode: your YouTube channel ID becomes your leaderboard identity. Later, linking Discord will migrate this entry to your Discord ID.</div>'
+            : '';
           result.innerHTML = `
             <div class="success"><strong>Connect code created.</strong></div>
             <div><strong>Command:</strong></div>
             <div class="code">!connect ${code}</div>
             <div class="small">Nightbot later calls: <strong>/api/connect/${data.connectId}?channel=YOUTUBE_CHANNEL_ID</strong></div>
+            ${note}
           `;
         } catch (error) {
           result.classList.add('visible');
           result.innerHTML = `<div class="error">${error.message}</div>`;
         }
+      }
+
+      youtubeOnlyButton.addEventListener('click', () => generateCode(true));
+
+      discordButton.addEventListener('click', async () => {
+        if (!session || !session.discordUserId) {
+          window.location.href = loginUrl();
+          return;
+        }
+        await generateCode(false);
       });
     </script>
   </body>

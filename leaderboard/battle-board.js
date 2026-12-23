@@ -49,16 +49,21 @@
   const OFFLINE_GROWTH_TIME_SCALE = offlineGrowth.OFFLINE_GROWTH_TIME_SCALE;
   const DECAY_RATE = OFFLINE_GROWTH_TIME_SCALE * Math.log(OFFLINE_GROWTH_DECAY_BASE); // negative
 
-  /** Final displayed count once every pending subscriber has accrued. */
+  /** Final displayed count once every pending subscriber (Discord + YouTube) has accrued. */
   function ceilingSubscribers(entry) {
-    return offlineGrowth.readSubscribers(entry) + Math.max(0, offlineGrowth.readGrowth(entry));
+    return offlineGrowth.readSubscribers(entry) +
+      Math.max(0, offlineGrowth.readGrowth(entry)) +
+      Math.max(0, offlineGrowth.readYtGrowth(entry));
   }
 
   /** Subscribers still to accrue per second at `unixTime` (decays towards zero). */
   function remainingGrowthRate(entry, unixTime) {
     const elapsedSeconds = Math.max(0, unixTime - offlineGrowth.readOfflineTimestamp(entry));
+    const ytElapsedSeconds = Math.max(0, unixTime - offlineGrowth.readYtOfflineTimestamp(entry));
     return offlineGrowth.readGrowth(entry) *
-      Math.pow(OFFLINE_GROWTH_DECAY_BASE, OFFLINE_GROWTH_TIME_SCALE * elapsedSeconds);
+      Math.pow(OFFLINE_GROWTH_DECAY_BASE, OFFLINE_GROWTH_TIME_SCALE * elapsedSeconds) +
+      offlineGrowth.readYtGrowth(entry) *
+      Math.pow(OFFLINE_GROWTH_DECAY_BASE, OFFLINE_GROWTH_TIME_SCALE * ytElapsedSeconds);
   }
 
   /**
@@ -90,6 +95,10 @@
       const chaser = rankedEntries[index + 1];
       const defenderValue = offlineGrowth.displayedSubscribers(defender, unixTime);
       const chaserValue = offlineGrowth.displayedSubscribers(chaser, unixTime);
+      const gap = Math.abs(defenderValue - chaserValue);
+
+      // An exact tie at zero subscribers is not a real duel.
+      if (gap === 0 && (defenderValue === 0 || chaserValue === 0)) continue;
 
       duels.push({
         defender,
@@ -98,7 +107,7 @@
         chaserRank: index + RANK_OFFSET + 1,
         defenderValue,
         chaserValue,
-        gap: Math.abs(defenderValue - chaserValue),
+        gap,
         etaSeconds: crossoverSeconds(chaser, defender, unixTime),
       });
     }

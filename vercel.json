@@ -1,5 +1,12 @@
 {
   "rewrites": [
+    { "source": "/stats/weather", "destination": "/stats/weather.html" },
+    { "source": "/stats/nationality", "destination": "/stats/nationality.html" },
+    { "source": "/stats/global", "destination": "/stats/global.html" },
+    { "source": "/stats/users", "destination": "/stats/users.html" },
+    { "source": "/stats/battles", "destination": "/stats/battles.html" },
+    { "source": "/stats/odometer", "destination": "/stats/odometer.html" },
+    { "source": "/stats/stats", "destination": "/stats/stats.html" },
     {
       "source": "/api/:path*",
       "destination": "/api/[[...path]]"

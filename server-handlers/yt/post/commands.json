@@ -1,0 +1,12 @@
+[
+  {
+    "id": "video",
+    "name": "Video",
+    "multiplier": 1
+  },
+  {
+    "id": "short",
+    "name": "Short",
+    "multiplier": 1.1
+  }
+]
