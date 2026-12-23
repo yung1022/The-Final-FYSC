@@ -6,7 +6,7 @@
   "compatibility_date": "2026-12-17",
   "compatibility_flags": ["nodejs_compat", "nodejs_compat_populate_process_env"],
   "vars": {
-    "CORS_ORIGINS": "http://localhost:3000,http://127.0.0.1:3000,https://the-final-fysc.vercel.app",
+    "CORS_ORIGINS": "*",
     "FRONTEND_ORIGIN": "https://the-final-fysc.vercel.app",
     "FIREBASE_DB_URL": "https://dcfysc-default-rtdb.firebaseio.com",
     "DISCORD_CLIENT_ID":"1402853350034374717",

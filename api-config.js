@@ -84,25 +84,57 @@
     }
   }
 
+  // Paths that need the Discord session on a GET. Everything else is public,
+  // and skipping the Authorization header on public GETs avoids the CORS
+  // preflight (OPTIONS 204) the custom header would otherwise trigger.
+  var AUTH_GET_PATHS = /^\/api\/(discord\/me|connect\/generate)(\?|$)/;
+
   function fetchWithToken(path, options, token) {
     var requestOptions = Object.assign({}, options || {});
     var headers = new Headers(requestOptions.headers || {});
-    if (token) headers.set('Authorization', 'Bearer ' + token);
+    var pathOnly = String(path || '').split('?')[0];
+    var isAuthGet = /^GET$/i.test(requestOptions.method || 'GET') && AUTH_GET_PATHS.test('/' + String(pathOnly).replace(/^\/+/, ''));
+    if (token && (isAuthGet || (requestOptions.method && !/^(GET|HEAD)$/i.test(requestOptions.method)))) {
+      headers.set('Authorization', 'Bearer ' + token);
+    }
     requestOptions.headers = headers;
     requestOptions.credentials = 'omit';
     return window.fetch(window.FYSC_API_URL(path), requestOptions);
   }
 
+  // Tiny response cache for public GETs: repeated polls (10s battle/leaderboard
+  // timers) and page-to-page navigation reuse the last response for a few
+  // seconds instead of burning a Worker request each time.
+  var GET_CACHE_MS = 5000;
+  var getCache = new Map(); // key: path -> { at, promise }
+
+  function cacheKey(path) {
+    return String(path || '');
+  }
+
   window.FYSC_FETCH = function (path, options) {
+    var options_ = options || {};
+    var method = String(options_.method || 'GET').toUpperCase();
+    var isCacheableGet = method === 'GET' && !options_.headers; // custom headers (e.g. Authorization) skip the cache
+
+    if (isCacheableGet) {
+      var key = cacheKey(path);
+      var cached = getCache.get(key);
+      if (cached && Date.now() - cached.at < GET_CACHE_MS) return cached.promise;
+    }
+
     var token = null;
     try { token = window.localStorage.getItem('fysc_worker_session'); } catch (_) {}
-    return fetchWithToken(path, options, token).then(function (response) {
+    var promise = fetchWithToken(path, options_, token).then(function (response) {
       // A 401 here means the stored session is stale. Drop it and retry once
       // as a guest so public endpoints (leaderboard, nationality, odometer,
       // ...) keep working instead of breaking the whole site.
       if (response.status !== 401 || !token) return response;
       try { window.localStorage.removeItem('fysc_worker_session'); } catch (_) {}
-      return fetchWithToken(path, options, null);
+      return fetchWithToken(path, options_, null);
     });
+
+    if (isCacheableGet) getCache.set(cacheKey(path), { at: Date.now(), promise: promise });
+    return promise;
   };
 })();

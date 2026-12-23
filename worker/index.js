@@ -83,7 +83,8 @@ function corsHeaders(request, env) {
     'Access-Control-Max-Age': '86400',
     'Vary': 'Origin',
   });
-  if (origin && (allowed.includes('*') || allowed.includes(origin))) headers.set('Access-Control-Allow-Origin', origin);
+  if (origin && allowed.includes('*')) headers.set('Access-Control-Allow-Origin', '*');
+  else if (origin && allowed.includes(origin)) headers.set('Access-Control-Allow-Origin', origin);
   else if (!origin) headers.set('Access-Control-Allow-Origin', '*');
   return headers;
 }
