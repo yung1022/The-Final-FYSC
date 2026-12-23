@@ -175,10 +175,16 @@ module.exports = async function handler(req, res) {
           await writeFirebaseRecord(userPath, {
             ...legacyEntry,
             ...updatedUserRecord,
+            // The existing Discord record may contain default/empty YouTube fields.
+            // Keep the channel-keyed history authoritative during this migration.
+            ytid: channel,
+            youtubeChannelId: channel,
+            ytgrowth: legacyEntry.ytgrowth ?? updatedUserRecord.ytgrowth ?? 0,
+            tempsub: legacyEntry.tempsub ?? updatedUserRecord.tempsub ?? 0,
+            ytofflineduration: legacyEntry.ytofflineduration ?? updatedUserRecord.ytofflineduration ?? 0,
             id: userId,
             userId,
             discordUserId: userId,
-            youtubeChannelId: channel,
             name: profile.name || legacyEntry.name,
             image: profile.image || legacyEntry.image,
           });
@@ -330,10 +336,16 @@ module.exports = async function handler(req, res) {
         await writeFirebaseRecord(userPath, {
           ...legacyEntry,
           ...updatedUserRecord,
+          // The existing Discord record may contain default/empty YouTube fields.
+          // Keep the channel-keyed history authoritative during this migration.
+          ytid: channel,
+          youtubeChannelId: channel,
+          ytgrowth: legacyEntry.ytgrowth ?? updatedUserRecord.ytgrowth ?? 0,
+          tempsub: legacyEntry.tempsub ?? updatedUserRecord.tempsub ?? 0,
+          ytofflineduration: legacyEntry.ytofflineduration ?? updatedUserRecord.ytofflineduration ?? 0,
           id: userId,
           userId,
           discordUserId: userId,
-          youtubeChannelId: channel,
           name: profile.name || legacyEntry.name,
           image: profile.image || legacyEntry.image,
         });
