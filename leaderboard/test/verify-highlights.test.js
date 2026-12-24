@@ -21,8 +21,8 @@ function extract(name) {
 
 const offlineGrowth = {
   readGrowth: (e) => Number(e.growth ?? 0),
-  offlineGrowthAt: () => 0,
-  readOfflineTimestamp: () => 0,
+  offlineGrowthAt: (growth, timestamp, now = 0) => Number(growth) * (1 - (0.9999 ** (0.2 * Math.max(0, now - Number(timestamp || 0))))),
+  readOfflineTimestamp: (e) => Number(e.offlineduration ?? 0),
   readYtGrowth: (e) => Number(e.ytgrowth ?? 0),
   readYtOfflineTimestamp: (e) => Number(e.ytofflineduration ?? 0),
   displayedSubscribers: (e) => Number(e.subscribers ?? 0),
@@ -40,11 +40,12 @@ let subscriberHistory = new Map();
 const code = [
   'const TOP_CELL_COUNT = 50;',
   extract('getPlayerKey'),
+  extract('getMdmGain'),
   extract('getGrowthLeaderKeys'),
   extract('getAcceleratingPlayerKey'),
 ].join('\n');
 
-const fnSource = code + '; return { getGrowthLeaderKeys, getAcceleratingPlayerKey };';
+const fnSource = code + '; return { getMdmGain, getGrowthLeaderKeys, getAcceleratingPlayerKey };';
 // The extracted functions close over the `subscriberHistory` parameter, so the
 // factory must be re-run every time the test replaces the history map.
 function buildFns(historyMap){
@@ -52,10 +53,27 @@ function buildFns(historyMap){
     offlineGrowth, battleBoard, window, document, ACCELERATING_CLASS, ACCELERATING_MIN_SAMPLES, ACCELERATING_MIN_RATE, historyMap);
 }
 let fns = buildFns(subscriberHistory);
+const getMdmGain = (...args) => fns.getMdmGain(...args);
 const getGrowthLeaderKeys = (...args) => fns.getGrowthLeaderKeys(...args);
 const getAcceleratingPlayerKey = (...args) => fns.getAcceleratingPlayerKey(...args);
 // Call this after setting a new `subscriberHistory` so the functions see it.
 function refreshFns(){ fns = buildFns(subscriberHistory); }
+
+// --- Test 0: fire-tier gain combines independently decayed Discord + YouTube growth ---
+const fireEntry = {
+  growth: 10_000,
+  offlineduration: 100,
+  ytgrowth: 5_000,
+  ytofflineduration: 150,
+};
+const fireNow = 200;
+const expectedFireGain = Math.round(
+  (fireEntry.growth - offlineGrowth.offlineGrowthAt(fireEntry.growth, fireEntry.offlineduration, fireNow)) +
+  (fireEntry.ytgrowth - offlineGrowth.offlineGrowthAt(fireEntry.ytgrowth, fireEntry.ytofflineduration, fireNow)),
+);
+assert.strictEqual(getMdmGain(fireEntry, fireNow), expectedFireGain);
+assert.ok(getMdmGain(fireEntry, fireNow) > 0);
+console.log('✔ fire-tier gain includes decayed Discord and YouTube growth');
 
 // --- Test 1: growth leaders order ---
 const entries = [

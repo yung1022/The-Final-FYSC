@@ -295,17 +295,24 @@ function renderBattleBoard(){
 }
 
 /**
- * The fire tier is driven by the remaining growth: the stored growth value minus
- * what has already accrued since the offline snapshot, per the shared
- * offline-growth formula. This is the same quantity the "fastest growing" panel
- * ranks on, just not expressed per second.
+ * The fire tier is driven by the combined remaining Discord and YouTube growth.
+ * Each pool decays from its own offline snapshot timestamp, using the shared
+ * offline-growth formula, before the two remaining amounts are summed.
  */
-function getMdmGain(item){
-  const growth = offlineGrowth.readGrowth(item);
-  const gain = growth - offlineGrowth.offlineGrowthAt(
-    growth,
-    offlineGrowth.readOfflineTimestamp(item)
+function getMdmGain(item, currentUnixTime = offlineGrowth.currentUnixTime()){
+  const discordGrowth = offlineGrowth.readGrowth(item);
+  const ytGrowth = offlineGrowth.readYtGrowth(item);
+  const discordRemaining = discordGrowth - offlineGrowth.offlineGrowthAt(
+    discordGrowth,
+    offlineGrowth.readOfflineTimestamp(item),
+    currentUnixTime
   );
+  const ytRemaining = ytGrowth - offlineGrowth.offlineGrowthAt(
+    ytGrowth,
+    offlineGrowth.readYtOfflineTimestamp(item),
+    currentUnixTime
+  );
+  const gain = discordRemaining + ytRemaining;
   return Number.isFinite(gain) ? Math.max(0, Math.round(gain)) : 0;
 }
 
