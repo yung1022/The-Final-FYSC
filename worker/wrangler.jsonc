@@ -7,7 +7,7 @@
   "compatibility_flags": ["nodejs_compat", "nodejs_compat_populate_process_env"],
   "triggers": {
     "crons": ["0 * * * *"]
-  }
+  },
   "observability": {
     "logs": {
       "enabled": false,
