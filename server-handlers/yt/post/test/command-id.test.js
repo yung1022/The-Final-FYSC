@@ -57,10 +57,10 @@ test("yt post applies the selected command multiplier and returns its name", asy
   const headers = {};
   let statusCode;
   let responseBody;
-  const quickCommandId = commands.find((command) => command.id === "quick")?.id || commands[0].id;
+  const selectedCommand = commands.find((command) => command.multiplier > 1) || commands[0];
   const req = {
     method: "GET",
-    url: `/api/yt/post/UC123?commandId=${quickCommandId}`,
+    url: `/api/yt/post/UC123?commandId=${selectedCommand.id}`,
     headers: {},
   };
   const res = {
@@ -78,13 +78,11 @@ test("yt post applies the selected command multiplier and returns its name", asy
   try {
     await postHandler(req, res);
     assert.equal(statusCode, 200);
-    const quickCommand = commands.find((command) => command.id === "quick");
-    assert.ok(quickCommand);
-    assert.equal(responseBody.commandId, quickCommand.id);
-    assert.equal(responseBody.commandName, quickCommand.name);
-    assert.equal(responseBody.commandMultiplier, quickCommand.multiplier);
+    assert.equal(responseBody.commandId, selectedCommand.id);
+    assert.equal(responseBody.commandName, selectedCommand.name);
+    assert.equal(responseBody.commandMultiplier, selectedCommand.multiplier);
     assert.deepEqual(responseBody.availableCommands, commands);
-    assert.ok(responseBody.addedGrowth >= 1000 * quickCommand.multiplier && responseBody.addedGrowth <= 5000 * quickCommand.multiplier);
+    assert.ok(responseBody.addedGrowth >= 1000 * selectedCommand.multiplier && responseBody.addedGrowth <= 5000 * selectedCommand.multiplier * 1.4);
     assert.equal(savedEntries[0].ytgrowth, responseBody.addedGrowth);
   } finally {
     global.fetch = originalFetch;

@@ -1065,9 +1065,22 @@ async function handler(req, res) {
         // regular update payload doesn't carry; without this the PATCH/PUT would
         // erase them from Firebase on every leaderboard refresh.
         const existing = await readEntry(userId);
+        const hasYouTubeChannel = Boolean(existing?.ytid || existing?.youtubeChannelId || body.ytid || body.youtubeChannelId);
         const updatedEntry = {
           ...existing,
           ...entryData,
+          // A normal stats refresh doesn't send YouTube profile fields; preserve
+          // their channel metadata separately from the Discord identity fields.
+          ytid: body.ytid ?? existing?.ytid,
+          youtubeChannelId: body.youtubeChannelId ?? existing?.youtubeChannelId,
+          name: hasYouTubeChannel
+            ? (body.youtubeName || existing?.youtubeName || existing?.name || entryData.name)
+            : entryData.name,
+          image: hasYouTubeChannel
+            ? (body.youtubeImage || existing?.youtubeImage || existing?.image || entryData.image)
+            : entryData.image,
+          youtubeName: body.youtubeName ?? existing?.youtubeName,
+          youtubeImage: body.youtubeImage ?? existing?.youtubeImage,
           tempsub: body.tempsub != null
             ? Number(body.tempsub)
             : Number(existing?.tempsub ?? 0),

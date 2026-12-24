@@ -131,12 +131,15 @@ module.exports = async function handler(req, res) {
             ...(existingEntry && typeof existingEntry === 'object' ? existingEntry : {}),
             id: channel,
             userId: channel,
+            ytid: channel,
             youtubeChannelId: channel,
             discordUserId: null,
+            youtubeName: profile.name || existingEntry?.youtubeName || null,
+            youtubeImage: profile.image || existingEntry?.youtubeImage || null,
             // Name = @handle, image = channel avatar (YouTube page metadata);
             // fall back to whatever the entry had, then a generic label.
-            name: profile.name || existingEntry?.name || `Channel ${channel}`,
-            image: profile.image || existingEntry?.image || null,
+            name: profile.name || existingEntry?.youtubeName || existingEntry?.name || `Channel ${channel}`,
+            image: profile.image || existingEntry?.youtubeImage || existingEntry?.image || null,
             subscribers: Number(existingEntry?.subscribers ?? 0),
             createdAt: existingEntry?.createdAt || now,
             updatedAt: now,
@@ -179,14 +182,16 @@ module.exports = async function handler(req, res) {
             // Keep the channel-keyed history authoritative during this migration.
             ytid: channel,
             youtubeChannelId: channel,
+            youtubeName: profile.name || legacyEntry.youtubeName || legacyEntry.name || null,
+            youtubeImage: profile.image || legacyEntry.youtubeImage || legacyEntry.image || null,
             ytgrowth: legacyEntry.ytgrowth ?? updatedUserRecord.ytgrowth ?? 0,
             tempsub: legacyEntry.tempsub ?? updatedUserRecord.tempsub ?? 0,
             ytofflineduration: legacyEntry.ytofflineduration ?? updatedUserRecord.ytofflineduration ?? 0,
             id: userId,
             userId,
             discordUserId: userId,
-            name: profile.name || legacyEntry.name,
-            image: profile.image || legacyEntry.image,
+            name: profile.name || legacyEntry.youtubeName || legacyEntry.name || userRecord?.name || userRecord?.username || null,
+            image: profile.image || legacyEntry.youtubeImage || legacyEntry.image || userRecord?.image || null,
           });
           await deleteFirebaseRecord(legacyChannelPath);
         } else {
@@ -194,8 +199,11 @@ module.exports = async function handler(req, res) {
           // leaderboard shows the real identity even before the first yt/post.
           await writeFirebaseRecord(userPath, {
             ...updatedUserRecord,
-            name: profile.name || userRecord?.name || userRecord?.username || null,
-            image: profile.image || userRecord?.image || null,
+            name: profile.name || userRecord?.youtubeName || userRecord?.name || userRecord?.username || null,
+            image: profile.image || userRecord?.youtubeImage || userRecord?.image || null,
+            youtubeName: profile.name || userRecord?.youtubeName || null,
+            youtubeImage: profile.image || userRecord?.youtubeImage || null,
+            youtubeChannelId: channel,
           });
         }
         await ensureDefaultMembership(userId);
@@ -296,10 +304,13 @@ module.exports = async function handler(req, res) {
           ...(existingEntry && typeof existingEntry === 'object' ? existingEntry : {}),
           id: channel,
           userId: channel,
+          ytid: channel,
           youtubeChannelId: channel,
           discordUserId: null,
-          name: profile.name || existingEntry?.name || `Channel ${channel}`,
-          image: profile.image || existingEntry?.image || null,
+          youtubeName: profile.name || existingEntry?.youtubeName || existingEntry?.name || null,
+          youtubeImage: profile.image || existingEntry?.youtubeImage || existingEntry?.image || null,
+          name: profile.name || existingEntry?.youtubeName || existingEntry?.name || `Channel ${channel}`,
+          image: profile.image || existingEntry?.youtubeImage || existingEntry?.image || null,
           subscribers: Number(existingEntry?.subscribers ?? 0),
           createdAt: existingEntry?.createdAt || now,
           updatedAt: now,
@@ -340,21 +351,26 @@ module.exports = async function handler(req, res) {
           // Keep the channel-keyed history authoritative during this migration.
           ytid: channel,
           youtubeChannelId: channel,
+          youtubeName: profile.name || legacyEntry.youtubeName || legacyEntry.name || null,
+          youtubeImage: profile.image || legacyEntry.youtubeImage || legacyEntry.image || null,
           ytgrowth: legacyEntry.ytgrowth ?? updatedUserRecord.ytgrowth ?? 0,
           tempsub: legacyEntry.tempsub ?? updatedUserRecord.tempsub ?? 0,
           ytofflineduration: legacyEntry.ytofflineduration ?? updatedUserRecord.ytofflineduration ?? 0,
           id: userId,
           userId,
           discordUserId: userId,
-          name: profile.name || legacyEntry.name,
-          image: profile.image || legacyEntry.image,
+          name: profile.name || legacyEntry.youtubeName || legacyEntry.name || userRecord?.name || userRecord?.username || null,
+          image: profile.image || legacyEntry.youtubeImage || legacyEntry.image || userRecord?.image || null,
         });
         await deleteFirebaseRecord(legacyChannelPath);
       } else {
         await writeFirebaseRecord(userPath, {
           ...updatedUserRecord,
-          name: profile.name || userRecord?.name || userRecord?.username || null,
-          image: profile.image || userRecord?.image || null,
+          name: profile.name || userRecord?.youtubeName || userRecord?.name || userRecord?.username || null,
+          image: profile.image || userRecord?.youtubeImage || userRecord?.image || null,
+          youtubeName: profile.name || userRecord?.youtubeName || null,
+          youtubeImage: profile.image || userRecord?.youtubeImage || null,
+          youtubeChannelId: channel,
         });
       }
       await ensureDefaultMembership(userId);

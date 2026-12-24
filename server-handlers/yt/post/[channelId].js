@@ -71,6 +71,8 @@ async function findUserByChannelId(channelId) {
 
   return {
     ...match,
+    name: match.youtubeName || match.name,
+    image: match.youtubeImage || match.image,
     ytgrowth: sanitizeNumber(match.ytgrowth, 0),
     tempsub: sanitizeNumber(match.tempsub, 0),
     ytofflineduration: sanitizeNumber(match.ytofflineduration, currentUnixTime()),
