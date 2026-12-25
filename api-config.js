@@ -118,7 +118,12 @@
   window.FYSC_FETCH = function (path, options) {
     var options_ = options || {};
     var method = String(options_.method || 'GET').toUpperCase();
-    var isCacheableGet = method === 'GET' && !options_.headers; // custom headers (e.g. Authorization) skip the cache
+    // Only cache anonymous GETs. Authenticated endpoints (admin, discord/me,
+    // nationality, stream-status) must never be served from the short-lived
+    // cache — otherwise a GET right after a POST returns the stale pre-POST
+    // body and the UI looks like the action never happened.
+    var needsAuth = AUTH_GET_PATHS.test('/' + String(path || '').split('?')[0].replace(/^\/+/, ''));
+    var isCacheableGet = method === 'GET' && !options_.headers && !needsAuth;
 
     if (isCacheableGet) {
       var key = cacheKey(path);

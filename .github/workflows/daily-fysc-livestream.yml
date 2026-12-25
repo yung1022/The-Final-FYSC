@@ -1,20 +1,24 @@
 name: Daily FYSC Livestream
 
-# Hosts the Daily FYSC livestream for the duration the admin set.
+# Hosts the Daily FYSC livestream on YouTube for the duration the admin set.
 #
-# The admin panel's "Start stream" writes `stream_started_at`, `stream_duration_hours`
-# and `stream_ends_at` on the active period. This workflow polls
-# /api/daily-fysc/stream-status; when `shouldStream` is true it starts the stream
-# command and keeps it running until `streamEndsAt` (or the admin presses Stop),
-# then stops it.
+# The admin panel's "Start stream" writes `stream_started_at`,
+# `stream_duration_hours` and `stream_ends_at` on the active period. This
+# workflow polls /api/daily-fysc/stream-status; when `shouldStream` is true it
+# starts sending video to YouTube and keeps going until `streamEndsAt` (or the
+# admin presses Stop), then stops.
 #
 # Required repository secrets / variables:
-#   DAILY_FYSC_API_URL            e.g. https://the-final-fysc-api.curtisyung1022.workers.dev
-#   DAILY_FYSC_STREAM_TOKEN       shared token the Worker checks (X-Daily-FYSC-Token)
-#   YOUTUBE_STREAM_KEY            YouTube ingest stream key
-#   DAILY_FYSC_STREAM_COMMAND     optional: command to launch the stream
-#                                 (e.g. an ffmpeg/obs script); runs in the
-#                                 background and is killed when the stream ends.
+#   DAILY_FYSC_API_URL        e.g. https://the-final-fysc-api.curtisyung1022.workers.dev
+#   DAILY_FYSC_STREAM_TOKEN   shared token the Worker checks (X-Daily-FYSC-Token)
+#   YOUTUBE_STREAM_KEY        YouTube ingest stream key (from YouTube Studio ->
+#                             Go Live -> Stream settings)
+#   DAILY_FYSC_STREAM_COMMAND optional custom launcher. If unset, the workflow
+#                             runs a built-in ffmpeg push to YouTube.
+#   DAILY_FYSC_STREAM_SOURCE  optional video/image path or URL for the built-in
+#                             ffmpeg (default: a plain black 1080p slate with
+#                             the Daily FYSC title). Can be a static file in
+#                             the repo, e.g. assets/daily-fysc-stream.mp4.
 
 on:
   schedule:
@@ -60,21 +64,61 @@ jobs:
           echo "stream_duration_hours=$duration" >> "$GITHUB_OUTPUT"
           echo "shouldStream=$should streamEndsAt=$ends_at durationHours=$duration"
 
+      - name: Install ffmpeg
+        if: steps.state.outputs.should_stream == 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+
       - name: Start livestream
         if: steps.state.outputs.should_stream == 'true'
         env:
-          STREAM_TOKEN: ${{ secrets.DAILY_FYSC_STREAM_TOKEN }}
           STREAM_KEY: ${{ secrets.YOUTUBE_STREAM_KEY }}
           STREAM_COMMAND: ${{ vars.DAILY_FYSC_STREAM_COMMAND }}
+          STREAM_SOURCE: ${{ vars.DAILY_FYSC_STREAM_SOURCE }}
+          STREAM_ENDS_AT: ${{ steps.state.outputs.stream_ends_at }}
         run: |
           echo "shouldStream=true — starting Daily FYSC livestream for the admin-set duration."
           if [ -n "$STREAM_COMMAND" ]; then
             nohup bash -c "$STREAM_COMMAND" > stream.log 2>&1 &
             echo $! > stream.pid
-            echo "Stream command started (pid $(cat stream.pid))."
-          else
-            echo "No DAILY_FYSC_STREAM_COMMAND configured — the admin panel is the source of truth for the livestream host."
+            echo "Custom stream command started (pid $(cat stream.pid))."
+            exit 0
           fi
+
+          if [ -z "$STREAM_KEY" ]; then
+            echo "::error::YOUTUBE_STREAM_KEY is not set — cannot push to YouTube. Add it as a repository secret."
+            echo "Started=false" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+          # Built-in ffmpeg push to YouTube's RTMP ingest. Loops a video/image
+          # source (or a generated 1080p slate) with silent audio.
+          RTMP_URL="rtmp://a.rtmp.youtube.com/live2/${STREAM_KEY}"
+          DURATION=$(node -e "const fs=require('fs');const d=JSON.parse(fs.readFileSync('status.json','utf8'));console.log(Math.max(1, Math.ceil((new Date(d.streamEndsAt||Date.now()+3600000).getTime()-Date.now())/1000)))")
+          echo "Pushing ~${DURATION}s to YouTube ingest."
+          node -e '
+            const fs = require("fs");
+            const source = process.env.STREAM_SOURCE || "";
+            const duration = process.env.DURATION || "3600";
+            const isImage = /\.(png|jpg|jpeg)$/i.test(source);
+            let args;
+            if (source && fs.existsSync(source) && !isImage) {
+              // Existing video file: loop it for the stream duration.
+              args = ["-stream_loop", "-1", "-i", source, "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", duration, "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-b:v", "2500k", "-maxrate", "2500k", "-bufsize", "5000k", "-g", "50", "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-f", "flv", process.env.RTMP_URL];
+            } else if (source && fs.existsSync(source) && isImage) {
+              args = ["-loop", "1", "-i", source, "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", duration, "-vf", "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2", "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-b:v", "2500k", "-maxrate", "2500k", "-bufsize", "5000k", "-g", "50", "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-f", "flv", process.env.RTMP_URL];
+            } else {
+              // No source: generate a black 1080p slate with silent audio.
+              args = ["-re", "-f", "lavfi", "-i", "color=c=black:s=1920x1080:r=30", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", duration, "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-b:v", "2500k", "-maxrate", "2500k", "-bufsize", "5000k", "-g", "50", "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-f", "flv", process.env.RTMP_URL];
+            }
+            const { spawn } = require("child_process");
+            const p = spawn("ffmpeg", args, { stdio: "inherit" });
+            fs.writeFileSync("stream.pid", String(p.pid));
+            p.on("exit", (code) => process.exit(code ?? 0));
+          ' 2>&1 | tee stream.log &
+          echo $! > stream.pid
+          echo "Built-in ffmpeg stream started (pid $(cat stream.pid))."
 
       - name: Keep streaming until the admin-set duration ends
         if: steps.state.outputs.should_stream == 'true'

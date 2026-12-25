@@ -87,6 +87,40 @@ test("GET /api/daily-fysc/stream-status sends the token", async () => {
   assert.equal(captured[0].headers.authorization, "Bearer token-abc");
 });
 
+test("authenticated GETs are not served from the GET cache after a POST", async () => {
+  let adminGets = 0;
+  const win = loadApiConfig(async (input, options = {}) => {
+    const url = String(input);
+    if (url.endsWith("/api/daily-fysc/admin")) {
+      if ((options.method || "GET") === "GET") {
+        adminGets += 1;
+        return new Response(JSON.stringify({ gets: adminGets }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ saved: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return makeResponse();
+  });
+
+  // Load admin (GET), then POST an action, then reload (GET).
+  await (await win.FYSC_FETCH("/api/daily-fysc/admin", { cache: "no-store" })).json();
+  await (await win.FYSC_FETCH("/api/daily-fysc/admin", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "start-stream" }),
+  })).json();
+  const after = await (await win.FYSC_FETCH("/api/daily-fysc/admin", { cache: "no-store" })).json();
+
+  // The second GET must be a fresh request, not the cached pre-POST body.
+  assert.equal(adminGets, 2);
+  assert.equal(after.gets, 2);
+});
+
 test("GET /api/daily-fysc (public) does not send the token", async () => {
   const captured = [];
   const win = loadApiConfig(async (input, options = {}) => {
