@@ -70,11 +70,49 @@
   // Tiny response cache for public GETs: repeated polls (10s battle/leaderboard
   // timers) and page-to-page navigation reuse the last response for a few
   // seconds instead of burning a Worker request each time.
+  //
+  // A Response body can only be consumed once, so the cache stores the parsed
+  // body (not the Response itself) and hands each caller a fresh Response.
+  // Returning the same Response to two callers (e.g. overlapping polls on a
+  // page) is what made the second `response.json()` throw "body stream already
+  // read".
   var GET_CACHE_MS = 5000;
-  var getCache = new Map(); // key: path -> { at, promise }
+  var getCache = new Map(); // key: path -> { at, promise<entry> }
 
   function cacheKey(path) {
     return String(path || '');
+  }
+
+  // Entry shape: { status, statusText, headers: [[name, value], ...], bodyText }
+  // bodyText is captured eagerly (once) so any number of callers can read it.
+  function snapshotResponse(response) {
+    return response.clone().text().then(function (bodyText) {
+      var headers = [];
+      response.headers.forEach(function (value, name) {
+        headers.push([name, value]);
+      });
+      return {
+        status: response.status,
+        statusText: response.statusText,
+        headers: headers,
+        bodyText: bodyText,
+      };
+    });
+  }
+
+  function responseFromSnapshot(entry) {
+    var headers = new Headers();
+    entry.headers.forEach(function (pair) {
+      try { headers.set(pair[0], pair[1]); } catch (_) {}
+    });
+    var status = entry.status;
+    // Response with a null body is required for statuses that cannot carry one.
+    var body = status === 204 || status === 205 || status === 304 ? null : entry.bodyText;
+    return new Response(body, {
+      status: status,
+      statusText: entry.statusText,
+      headers: headers,
+    });
   }
 
   window.FYSC_FETCH = function (path, options) {
@@ -85,12 +123,16 @@
     if (isCacheableGet) {
       var key = cacheKey(path);
       var cached = getCache.get(key);
-      if (cached && Date.now() - cached.at < GET_CACHE_MS) return cached.promise;
+      if (cached && Date.now() - cached.at < GET_CACHE_MS) {
+        return cached.promise.then(function (entry) {
+          return responseFromSnapshot(entry);
+        });
+      }
     }
 
     var token = null;
     try { token = window.localStorage.getItem('fysc_worker_session'); } catch (_) {}
-    var promise = fetchWithToken(path, options_, token).then(function (response) {
+    var responsePromise = fetchWithToken(path, options_, token).then(function (response) {
       // A 401 here means the stored session is stale. Drop it and retry once
       // as a guest so public endpoints (leaderboard, nationality, odometer,
       // ...) keep working instead of breaking the whole site.
@@ -99,7 +141,17 @@
       return fetchWithToken(path, options_, null);
     });
 
-    if (isCacheableGet) getCache.set(cacheKey(path), { at: Date.now(), promise: promise });
-    return promise;
+    if (!isCacheableGet) {
+      return responsePromise;
+    }
+
+    // Cache the body text so every caller (including overlapping/duplicate
+    // requests) can create its own readable Response.
+    var snapshotPromise = responsePromise.then(snapshotResponse);
+
+    getCache.set(cacheKey(path), { at: Date.now(), promise: snapshotPromise });
+    return snapshotPromise.then(function (entry) {
+      return responseFromSnapshot(entry);
+    });
   };
 })();
