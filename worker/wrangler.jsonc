@@ -12,7 +12,7 @@
     {
       "binding": "DB",
       "database_name": "daily-fysc",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "721d0483-e512-496e-84c6-f7bb47c96320",
       "migrations_dir": "migrations"
     }
   ],
