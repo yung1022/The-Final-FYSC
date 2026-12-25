@@ -5,6 +5,14 @@
   "workers_dev": true,
   "compatibility_date": "2026-12-17",
   "compatibility_flags": ["nodejs_compat", "nodejs_compat_populate_process_env"],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "daily-fysc",
+      "database_id": "DAILY_FYSC_D1_DATABASE_ID",
+      "migrations_dir": "migrations"
+    }
+  ],
   "triggers": {
     "crons": ["0 * * * *"]
   },

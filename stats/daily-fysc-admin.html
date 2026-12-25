@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Daily FYSC Admin</title>
+    <style>
+      :root {
+        --ink: #f4f9fc;
+        --muted: #9ab1c6;
+        --bg: #08131d;
+        --line: #1d3447;
+        --cyan: #65dbff;
+        --green: #79e7ad;
+        --red: #ff8989;
+        --gold: #ffd479;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: linear-gradient(135deg, #07111a, #101f2c 58%, #07111a);
+        color: var(--ink);
+        font-family: "Manrope", sans-serif;
+      }
+      main {
+        width: min(1040px, calc(100% - 32px));
+        margin: 0 auto;
+        padding: 24px 0 64px;
+      }
+      nav {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-bottom: 16px;
+        flex-wrap: wrap;
+      }
+      nav a {
+        color: var(--ink);
+        text-decoration: none;
+        border: 1px solid var(--line);
+        background: #0d1b26;
+        padding: 9px 12px;
+        border-radius: 6px;
+        font-weight: 700;
+        font-size: 13px;
+      }
+      .panel {
+        border: 1px solid var(--line);
+        background: rgba(13, 29, 42, 0.92);
+        padding: clamp(20px, 4vw, 36px);
+        box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
+        margin-bottom: 18px;
+      }
+      h1 {
+        margin: 0 0 6px;
+        font-size: clamp(24px, 4vw, 40px);
+        font-weight: 800;
+      }
+      h2 {
+        margin: 0 0 12px;
+        font-size: 18px;
+        font-weight: 800;
+      }
+      .muted {
+        color: var(--muted);
+        font-size: 13px;
+        line-height: 1.55;
+      }
+      label {
+        display: block;
+        color: var(--muted);
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.12em;
+        margin: 14px 0 6px;
+      }
+      input,
+      select,
+      textarea {
+        width: 100%;
+        background: #08131d;
+        color: var(--ink);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 10px 12px;
+        font-family: inherit;
+        font-size: 14px;
+      }
+      button {
+        border: 0;
+        border-radius: 10px;
+        background: linear-gradient(135deg, var(--cyan), #4a82ff);
+        color: #03141f;
+        font-weight: 800;
+        padding: 11px 16px;
+        cursor: pointer;
+        font-size: 14px;
+      }
+      button.secondary {
+        background: rgba(95, 212, 255, 0.12);
+        border: 1px solid rgba(95, 212, 255, 0.35);
+        color: var(--ink);
+      }
+      button.danger {
+        background: rgba(255, 137, 137, 0.14);
+        border: 1px solid rgba(255, 137, 137, 0.4);
+        color: var(--red);
+      }
+      .row {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        margin-top: 16px;
+      }
+      .row > * {
+        flex: 1 1 160px;
+      }
+      .row > button {
+        flex: 0 0 auto;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 14px;
+        font-size: 13px;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 9px 8px;
+        border-bottom: 1px solid var(--line);
+      }
+      th {
+        color: var(--muted);
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+      }
+      .pill {
+        display: inline-block;
+        padding: 3px 9px;
+        border-radius: 999px;
+        border: 1px solid var(--line);
+        font-weight: 700;
+        font-size: 10px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+      .pill.active {
+        color: var(--green);
+        border-color: rgba(121, 231, 173, 0.45);
+      }
+      .pill.ended {
+        color: var(--muted);
+      }
+      .pill.scheduled {
+        color: var(--gold);
+        border-color: rgba(255, 212, 121, 0.4);
+      }
+      #status {
+        color: var(--muted);
+        margin: 12px 0 0;
+        min-height: 20px;
+      }
+      #status.error {
+        color: var(--red);
+      }
+      .actions {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .actions button {
+        padding: 7px 10px;
+        font-size: 12px;
+      }
+      .denied {
+        color: var(--red);
+        line-height: 1.6;
+      }
+      .login-btn {
+        display: inline-block;
+        margin-top: 12px;
+        border-radius: 10px;
+        background: linear-gradient(135deg, var(--cyan), #4a82ff);
+        color: #03141f;
+        font-weight: 800;
+        padding: 11px 16px;
+        text-decoration: none;
+      }
+      code {
+        background: rgba(255, 255, 255, 0.06);
+        padding: 2px 6px;
+        border-radius: 4px;
+        font-size: 12px;
+        word-break: break-all;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <nav>
+        <a href="/stats">Stats</a>
+        <a href="/stats/daily-fysc.html">Daily FYSC</a>
+        <a href="/stats/global.html">Global</a>
+      </nav>
+
+      <section class="panel" id="gate">
+        <h1>Daily FYSC Admin</h1>
+        <p class="muted">
+          Only authorised Discord users on the access list can manage periods,
+          the cron host schedule and livestreams.
+        </p>
+        <div id="gate-body"></div>
+        <p id="status"></p>
+      </section>
+
+      <div id="admin" hidden>
+        <section class="panel">
+          <h2>Cron host schedule</h2>
+          <p class="muted">
+            How often a new Daily FYSC period is hosted automatically. 8 hours
+            is the lowest allowed interval.
+          </p>
+          <div class="row">
+            <div>
+              <label for="host-frequency">Host frequency</label>
+              <select id="host-frequency">
+                <option value="daily">Every day</option>
+                <option value="3days">Every 3 days</option>
+                <option value="8hours">Every 8 hours (lowest)</option>
+              </select>
+            </div>
+            <button id="save-frequency" type="button">Save schedule</button>
+          </div>
+        </section>
+
+        <section class="panel">
+          <h2>Create a period</h2>
+          <div class="row">
+            <div>
+              <label for="period-name">Name</label>
+              <input id="period-name" placeholder="Daily FYSC 2026-12-25" />
+            </div>
+            <div>
+              <label for="period-hours">Duration (hours)</label>
+              <input id="period-hours" type="number" min="1" value="24" />
+            </div>
+          </div>
+          <div class="row">
+            <button id="create-period" type="button">
+              Create &amp; activate
+            </button>
+            <button
+              id="create-period-scheduled"
+              type="button"
+              class="secondary"
+            >
+              Create as scheduled
+            </button>
+          </div>
+        </section>
+
+        <section class="panel">
+          <h2>Periods</h2>
+          <table>
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Status</th>
+                <th>Starts</th>
+                <th>Ends</th>
+                <th>Stream</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="periods-body"></tbody>
+          </table>
+        </section>
+
+        <section class="panel">
+          <h2>Active period leaderboard</h2>
+          <p class="muted">
+            Admin view shows every channel in the active period with full stored
+            values.
+          </p>
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Channel</th>
+                <th>Name</th>
+                <th>Subscribers</th>
+                <th>Temp sub</th>
+                <th>YT growth</th>
+                <th>Last post</th>
+              </tr>
+            </thead>
+            <tbody id="entries-body"></tbody>
+          </table>
+        </section>
+
+        <p id="admin-status"></p>
+      </div>
+    </main>
+
+    <script src="/api-config.js"></script>
+    <script>
+      const gateEl = document.getElementById("gate");
+      const gateBodyEl = document.getElementById("gate-body");
+      const statusEl = document.getElementById("status");
+      const adminEl = document.getElementById("admin");
+      const adminStatusEl = document.getElementById("admin-status");
+      const periodsBodyEl = document.getElementById("periods-body");
+      const entriesBodyEl = document.getElementById("entries-body");
+      const hostFrequencyEl = document.getElementById("host-frequency");
+
+      const loginUrl = () =>
+        window.FYSC_API_URL(
+          "/api/discord/login?returnTo=" +
+            encodeURIComponent("/stats/daily-fysc-admin.html"),
+        );
+
+      function escapeHtml(value) {
+        return String(value ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function fmtDate(value) {
+        if (!value) return "-";
+        const date = new Date(value);
+        return Number.isNaN(date.getTime()) ? "-" : date.toLocaleString();
+      }
+
+      function number(value) {
+        const numeric = Number(value ?? 0);
+        return Number.isFinite(numeric) ? Math.round(numeric) : 0;
+      }
+
+      function showDenied(message) {
+        adminEl.hidden = true;
+        gateEl.hidden = false;
+        gateBodyEl.innerHTML = `
+          <p class="denied">${escapeHtml(message)}</p>
+          <a class="login-btn" href="${loginUrl()}">Connect Discord</a>
+        `;
+      }
+
+      function showAdmin(data) {
+        gateEl.hidden = true;
+        adminEl.hidden = false;
+        hostFrequencyEl.value = data.settings?.host_frequency || "daily";
+
+        const periods = data.periods || [];
+        periodsBodyEl.innerHTML = periods.length
+          ? periods
+              .map(
+                (period) => `
+            <tr>
+              <td>${escapeHtml(period.name)}<div class="muted"><code>${escapeHtml(period.id)}</code></div></td>
+              <td><span class="pill ${escapeHtml(period.status)}">${escapeHtml(period.status)}</span></td>
+              <td>${fmtDate(period.startsAt)}</td>
+              <td>${fmtDate(period.endsAt)}</td>
+              <td>${period.streamStartedAt ? "Live since " + fmtDate(period.streamStartedAt) : "-"}</td>
+              <td>
+                <div class="actions">
+                  ${period.status !== "active" ? `<button class="secondary" data-action="activate" data-period="${escapeHtml(period.id)}">Activate</button>` : ""}
+                  ${period.status === "active" ? `<button class="secondary" data-action="end" data-period="${escapeHtml(period.id)}">End</button>` : ""}
+                  <button class="secondary" data-action="start-stream" data-period="${escapeHtml(period.id)}">Start stream</button>
+                  <button class="secondary" data-action="stop-stream" data-period="${escapeHtml(period.id)}">Stop stream</button>
+                  <button class="danger" data-action="delete" data-period="${escapeHtml(period.id)}">Delete</button>
+                </div>
+              </td>
+            </tr>
+          `,
+              )
+              .join("")
+          : '<tr><td colspan="6" class="muted">No periods yet. Create one above.</td></tr>';
+
+        const entries = data.entries || [];
+        entriesBodyEl.innerHTML = entries.length
+          ? entries
+              .map(
+                (entry, index) => `
+            <tr>
+              <td>${index + 1}</td>
+              <td><code>${escapeHtml(entry.channelId)}</code></td>
+              <td>${escapeHtml(entry.name || "-")}</td>
+              <td>${number(entry.subscribers).toLocaleString()}</td>
+              <td>${number(entry.tempsub).toLocaleString()}</td>
+              <td>${number(entry.ytgrowth).toLocaleString()}</td>
+              <td>${fmtDate(entry.lastPostAt)}</td>
+            </tr>
+          `,
+              )
+              .join("")
+          : '<tr><td colspan="7" class="muted">No entries in the active period yet.</td></tr>';
+      }
+
+      async function adminAction(payload) {
+        adminStatusEl.className = "";
+        adminStatusEl.textContent = "Saving...";
+        try {
+          const response = await window.FYSC_FETCH("/api/daily-fysc/admin", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const data = await response.json();
+          if (!response.ok)
+            throw new Error(data.error || `HTTP ${response.status}`);
+          adminStatusEl.textContent = "Saved.";
+          await loadAdmin();
+        } catch (error) {
+          adminStatusEl.className = "error";
+          adminStatusEl.textContent = error.message;
+        }
+      }
+
+      periodsBodyEl.addEventListener("click", (event) => {
+        const button = event.target.closest("button[data-action]");
+        if (!button) return;
+        const action = button.dataset.action;
+        const periodId = button.dataset.period;
+        if (
+          action === "delete" &&
+          !window.confirm("Delete this period and all its entries?")
+        )
+          return;
+        adminAction({ action, periodId });
+      });
+
+      document
+        .getElementById("save-frequency")
+        .addEventListener("click", () => {
+          adminAction({
+            action: "set-frequency",
+            hostFrequency: hostFrequencyEl.value,
+          });
+        });
+
+      document.getElementById("create-period").addEventListener("click", () => {
+        adminAction({
+          action: "create-period",
+          name: document.getElementById("period-name").value || undefined,
+          durationHours:
+            Number(document.getElementById("period-hours").value) || 24,
+          activate: true,
+        });
+      });
+
+      document
+        .getElementById("create-period-scheduled")
+        .addEventListener("click", () => {
+          adminAction({
+            action: "create-period",
+            name: document.getElementById("period-name").value || undefined,
+            durationHours:
+              Number(document.getElementById("period-hours").value) || 24,
+            activate: false,
+          });
+        });
+
+      async function loadAdmin() {
+        try {
+          const response = await window.FYSC_FETCH("/api/daily-fysc/admin", {
+            cache: "no-store",
+          });
+          if (response.status === 401) {
+            showDenied(
+              "Connect Discord first to access the Daily FYSC admin panel.",
+            );
+            return;
+          }
+          if (response.status === 403) {
+            showDenied(
+              "Your Discord account is not on the Daily FYSC admin access list.",
+            );
+            return;
+          }
+          if (!response.ok)
+            throw new Error(`Admin API returned HTTP ${response.status}`);
+          showAdmin(await response.json());
+        } catch (error) {
+          statusEl.className = "error";
+          statusEl.textContent = error.message || "Failed to load admin panel";
+        }
+      }
+
+      loadAdmin();
+    </script>
+  </body>
+</html>

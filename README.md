@@ -31,7 +31,11 @@ npx wrangler secret put DISCORD_REDIRECT_URI --config worker/wrangler.jsonc
 npx wrangler secret put FRONTEND_ORIGIN --config worker/wrangler.jsonc
 npx wrangler secret put CORS_ORIGINS --config worker/wrangler.jsonc
 npx wrangler secret put YOUTUBE_API_KEY --config worker/wrangler.jsonc
+npx wrangler secret put ADMIN_DISCORD_IDS --config worker/wrangler.jsonc
+npx wrangler secret put DAILY_FYSC_STREAM_TOKEN --config worker/wrangler.jsonc
 ```
+
+`ADMIN_DISCORD_IDS` (or `ADMIN_ACCESS_LIST`) is a comma-separated list of Discord user IDs allowed into the Daily FYSC admin panel. `DAILY_FYSC_STREAM_TOKEN` is the shared token the livestream runner uses to read `/api/daily-fysc/stream-status` and `/api/daily-fysc/stream`.<br>
 
 `YOUTUBE_API_KEY` is a YouTube Data API v3 key used to fetch channel names and avatars via `channels.list` (without it the code falls back to scraping the public channel page, which is prone to breaking).
 
@@ -48,7 +52,22 @@ npm run worker:deploy
 
 Deploys no longer declare plaintext values for these bindings, so existing secrets are retained. Confirm required bindings are set before deploying; setting them is a one-time step unless you rotate them. This deploys only the API Worker; it does not host or upload frontend files. It routes the repository API handlers and runs the forecast refresh on the six-hour cron. Verify `https://<worker-host>/api/leaderboard/top50`. The Worker URL is configured in `api-config.js`; update it there if you use a custom domain.
 
-The deployed endpoints include `/api/leaderboard` (including `top50`, per-user, weather, nationality, counter and cooldown routes), `/api/connect/generate`, `/api/connect/:connectId`, `/api/discord/{login,callback,me}`, and `/api/yt/post/:channelId`.
+The deployed endpoints include `/api/leaderboard` (including `top50`, per-user, weather, nationality, counter and cooldown routes), `/api/connect/generate`, `/api/connect/:connectId`, `/api/discord/{login,callback,me}`, `/api/yt/post/:channelId`, and the Daily FYSC routes: `/api/daily-fysc`, `/api/daily-fysc/add`, `/api/daily-fysc/post/:channelId`, `/api/daily-fysc/admin`, `/api/daily-fysc/stream-status` and `/api/daily-fysc/stream`.
+
+### Daily FYSC (Cloudflare D1)
+
+Daily FYSC is a YouTube-only competition with no nations or weather. A normal user sees only their own subscriber count; the admin panel (`/stats/daily-fysc-admin.html`, Discord login + access list) manages periods, the cron host schedule (every day / every 3 days / every 8 hours at the lowest) and livestream state.
+
+1. Create the D1 database and apply the migration:
+   ```powershell
+   npx wrangler d1 create daily-fysc --config worker/wrangler.jsonc
+   npx wrangler d1 migrations apply daily-fysc --remote --config worker/wrangler.jsonc
+   ```
+   Put the printed `database_id` into `d1_databases[0].database_id` in `worker/wrangler.jsonc` (the binding is `DB`).
+2. Add a channel (no connect code required): `POST /api/daily-fysc/add` with `{ "channelId": "UC..." }` (optional `name`, `image`, `subscribers`).
+3. Post growth: `POST /api/daily-fysc/post/UC...` (or `?commandId=video|short`). Same growth math as `/api/yt/post`, without weather/nation multipliers.
+4. The hourly Worker cron calls `rollPeriods` to open the next period according to the configured host frequency.
+5. The GitHub Actions workflow `.github/workflows/daily-fysc-livestream.yml` polls `/api/daily-fysc/stream-status` and starts/stops the stream command when the admin toggles it. Configure repository variables `DAILY_FYSC_API_URL`, `DAILY_FYSC_STREAM_COMMAND` and secrets `DAILY_FYSC_STREAM_TOKEN`, `YOUTUBE_STREAM_KEY`.
 
 Serve the repository root with a local static web server (rather than opening HTML pages with `file://`, which can block browser requests). The default frontend setup expects `http://localhost:3000`; add that origin to the local-only `.dev.vars` `CORS_ORIGINS` when running the Worker locally. If you use a different API Worker host, update its URL in `api-config.js`.
 

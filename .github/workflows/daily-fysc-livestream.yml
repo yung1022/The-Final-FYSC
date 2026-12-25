@@ -1,0 +1,97 @@
+name: Daily FYSC Livestream
+
+# Starts / stops the Daily FYSC livestream by polling the Worker's
+# /api/daily-fysc/stream-status. The admin panel toggles `shouldStream`;
+# this workflow runs on a schedule and reacts to it.
+#
+# Required repository secrets / variables:
+#   DAILY_FYSC_API_URL            e.g. https://the-final-fysc-api.curtisyung1022.workers.dev
+#   DAILY_FYSC_STREAM_TOKEN       shared token the Worker checks (X-Daily-FYSC-Token)
+#   YOUTUBE_STREAM_KEY            YouTube ingest stream key
+#   STREAM_COMMAND                optional: a command to run to start the stream
+#                                 (e.g. a script that launches ffmpeg/obs); runs
+#                                 in the background and is killed on stop.
+#
+# The workflow keeps a marker file in the Actions cache so it knows whether a
+# stream was already started; when the API says shouldStream=false it stops it.
+
+on:
+  schedule:
+    # every 10 minutes
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: daily-fysc-livestream
+  cancel-in-progress: false
+
+jobs:
+  stream:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check stream state
+        id: state
+        env:
+          API_URL: ${{ vars.DAILY_FYSC_API_URL || 'https://the-final-fysc-api.curtisyung1022.workers.dev' }}
+          STREAM_TOKEN: ${{ secrets.DAILY_FYSC_STREAM_TOKEN }}
+        run: |
+          if [ -z "$STREAM_TOKEN" ]; then
+            echo "DAILY_FYSC_STREAM_TOKEN is not set; skipping."
+            echo "should_stream=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          curl -fsS -H "X-Daily-FYSC-Token: $STREAM_TOKEN" \
+            "$API_URL/api/daily-fysc/stream-status" -o status.json || {
+              echo "Failed to read stream status"; echo "should_stream=false" >> "$GITHUB_OUTPUT"; exit 0;
+            }
+          cat status.json
+          should=$(node -e "const d=require('./status.json'); console.log(Boolean(d.shouldStream))")
+          echo "should_stream=$should" >> "$GITHUB_OUTPUT"
+
+      - name: Start livestream
+        if: steps.state.outputs.should_stream == 'true'
+        env:
+          STREAM_TOKEN: ${{ secrets.DAILY_FYSC_STREAM_TOKEN }}
+          STREAM_KEY: ${{ secrets.YOUTUBE_STREAM_KEY }}
+          STREAM_COMMAND: ${{ vars.DAILY_FYSC_STREAM_COMMAND }}
+        run: |
+          echo "shouldStream=true — starting Daily FYSC livestream."
+          if [ -n "$STREAM_COMMAND" ]; then
+            # Run the configured stream launcher in the background so this job
+            # does not block. The launcher is expected to persist in the runner.
+            nohup bash -c "$STREAM_COMMAND" > stream.log 2>&1 &
+            echo $! > stream.pid
+            echo "Stream command started (pid $(cat stream.pid))."
+          else
+            echo "No DAILY_FYSC_STREAM_COMMAND configured — the admin panel is the source of truth for the livestream host."
+          fi
+
+      - name: Wait while live
+        if: steps.state.outputs.should_stream == 'true'
+        env:
+          API_URL: ${{ vars.DAILY_FYSC_API_URL || 'https://the-final-fysc-api.curtisyung1022.workers.dev' }}
+          STREAM_TOKEN: ${{ secrets.DAILY_FYSC_STREAM_TOKEN }}
+        run: |
+          # Poll until the admin ends the stream (or the period ends).
+          for i in $(seq 1 6); do
+            sleep 60
+            should=$(curl -fsS -H "X-Daily-FYSC-Token: $STREAM_TOKEN" \
+              "$API_URL/api/daily-fysc/stream-status" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(Boolean(JSON.parse(s).shouldStream)))")
+            echo "poll $i: shouldStream=$should"
+            if [ "$should" != "true" ]; then
+              echo "Stream was stopped by admin."
+              exit 0
+            fi
+          done
+
+      - name: Stop livestream
+        if: always()
+        run: |
+          echo "shouldStream=false — ensuring the livestream is not running."
+          if [ -f stream.pid ]; then
+            kill "$(cat stream.pid)" 2>/dev/null || true
+            rm -f stream.pid
+          fi

@@ -1,0 +1,488 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const dailyFysc = require("../../server-handlers/daily-fysc.js");
+const store = require("../../server-handlers/lib/daily-fysc-store.js");
+const {
+  getSessionExchangeToken,
+} = require("../../server-handlers/lib/discord-auth.js");
+
+/**
+ * Minimal in-memory stand-in for Cloudflare D1. Only the SQL the store uses is
+ * supported: periods, period_entries and settings.
+ */
+function createFakeD1() {
+  const periods = new Map();
+  const entries = new Map(); // key: `${periodId}:${channelId}`
+  const settings = new Map();
+
+  function run(sql, params) {
+    const text = String(sql).replace(/\s+/g, " ").trim();
+    if (/^INSERT INTO settings/i.test(text)) {
+      settings.set(params[0], params[1]);
+      return;
+    }
+    if (/^INSERT INTO periods/i.test(text)) {
+      const [id, name, createdAt, startsAt, endsAt, notes] = params;
+      periods.set(id, {
+        id,
+        name,
+        status: "scheduled",
+        created_at: createdAt,
+        starts_at: startsAt,
+        ends_at: endsAt,
+        ended_at: null,
+        stream_started_at: null,
+        stream_url: null,
+        notes,
+      });
+      return;
+    }
+    if (
+      /^UPDATE periods SET status = 'ended', ended_at = \? WHERE status = 'active' AND id != \?/i.test(
+        text,
+      )
+    ) {
+      for (const row of periods.values()) {
+        if (row.status === "active" && row.id !== params[1]) {
+          row.status = "ended";
+          row.ended_at = params[0];
+        }
+      }
+      return;
+    }
+    if (/^UPDATE periods SET status = 'active'/i.test(text)) {
+      const row = periods.get(params[0]);
+      if (row) row.status = "active";
+      return;
+    }
+    if (
+      /^UPDATE periods SET status = 'ended', ended_at = \? WHERE id = \?/i.test(
+        text,
+      )
+    ) {
+      const row = periods.get(params[1]);
+      if (row) {
+        row.status = "ended";
+        row.ended_at = params[0];
+      }
+      return;
+    }
+    if (
+      /^UPDATE periods SET stream_started_at = \?, stream_url = \? WHERE id = \?/i.test(
+        text,
+      )
+    ) {
+      const row = periods.get(params[2]);
+      if (row) {
+        row.stream_started_at = params[0];
+        row.stream_url = params[1];
+      }
+      return;
+    }
+    if (
+      /^UPDATE periods SET stream_started_at = NULL WHERE id = \?/i.test(text)
+    ) {
+      const row = periods.get(params[0]);
+      if (row) row.stream_started_at = null;
+      return;
+    }
+    if (/^DELETE FROM period_entries WHERE period_id = \?/i.test(text)) {
+      for (const key of [...entries.keys()]) {
+        if (key.startsWith(`${params[0]}:`)) entries.delete(key);
+      }
+      return;
+    }
+    if (/^DELETE FROM periods WHERE id = \?/i.test(text)) {
+      periods.delete(params[0]);
+      return;
+    }
+    if (/^INSERT INTO period_entries/i.test(text)) {
+      const [
+        periodId,
+        channelId,
+        userId,
+        name,
+        image,
+        subscribers,
+        growth,
+        ytgrowth,
+        tempsub,
+        ytofflineduration,
+        offlineduration,
+        video,
+        short,
+        lastPostAt,
+        updatedAt,
+      ] = params;
+      entries.set(`${periodId}:${channelId}`, {
+        period_id: periodId,
+        channel_id: channelId,
+        user_id: userId,
+        name,
+        image,
+        subscribers,
+        growth,
+        ytgrowth,
+        tempsub,
+        ytofflineduration,
+        offlineduration,
+        video,
+        short,
+        last_post_at: lastPostAt,
+        updated_at: updatedAt,
+      });
+      return;
+    }
+    throw new Error(`Unsupported SQL in fake D1: ${text}`);
+  }
+
+  function all(sql, params) {
+    const text = String(sql).replace(/\s+/g, " ").trim();
+    if (/^SELECT (?:key, value|\*)?\s*FROM settings/i.test(text)) {
+      return [...settings.entries()].map(([key, value]) => ({ key, value }));
+    }
+    if (/^SELECT \* FROM periods ORDER BY starts_at DESC/i.test(text)) {
+      return [...periods.values()].sort((a, b) =>
+        String(b.starts_at).localeCompare(String(a.starts_at)),
+      );
+    }
+    if (
+      /^SELECT \* FROM period_entries WHERE period_id = \? ORDER BY subscribers DESC/i.test(
+        text,
+      )
+    ) {
+      return [...entries.values()]
+        .filter((row) => row.period_id === params[0])
+        .sort((a, b) => Number(b.subscribers) - Number(a.subscribers));
+    }
+    throw new Error(`Unsupported SQL in fake D1: ${text}`);
+  }
+
+  function first(sql, params) {
+    const text = String(sql).replace(/\s+/g, " ").trim();
+    if (/^SELECT \* FROM periods WHERE id = \?/i.test(text)) {
+      return periods.get(params[0]) || null;
+    }
+    if (/^SELECT \* FROM periods WHERE status = 'active'/i.test(text)) {
+      return (
+        [...periods.values()].find((row) => row.status === "active") || null
+      );
+    }
+    if (/^SELECT \* FROM periods ORDER BY starts_at DESC LIMIT 1/i.test(text)) {
+      return (
+        [...periods.values()].sort((a, b) =>
+          String(b.starts_at).localeCompare(String(a.starts_at)),
+        )[0] || null
+      );
+    }
+    if (
+      /^SELECT \* FROM period_entries WHERE period_id = \? AND channel_id = \?/i.test(
+        text,
+      )
+    ) {
+      return entries.get(`${params[0]}:${params[1]}`) || null;
+    }
+    throw new Error(`Unsupported SQL in fake D1: ${text}`);
+  }
+
+  return {
+    prepare(sql) {
+      let bound = [];
+      return {
+        bind(...params) {
+          bound = params;
+          return this;
+        },
+        async run() {
+          run(sql, bound);
+          return { success: true };
+        },
+        async all() {
+          return { results: all(sql, bound) };
+        },
+        async first() {
+          return first(sql, bound);
+        },
+      };
+    },
+  };
+}
+
+function createD1Env(extra = {}) {
+  return { DB: createFakeD1(), ...extra };
+}
+
+function callHandler(
+  handler,
+  {
+    method = "GET",
+    url = "/api/daily-fysc",
+    headers = {},
+    body,
+    env = {},
+  } = {},
+) {
+  return new Promise((resolve) => {
+    const result = { statusCode: 200, headers: {}, body: null };
+    const req = {
+      method,
+      url,
+      headers: headers || {},
+      env,
+      body: body !== undefined ? body : {},
+    };
+    const res = {
+      setHeader(name, value) {
+        result.headers[name.toLowerCase()] = value;
+      },
+      writeHead(code) {
+        result.statusCode = code;
+      },
+      end(payload) {
+        result.body = payload ? JSON.parse(payload) : null;
+        resolve(result);
+      },
+    };
+    handler(req, res);
+  });
+}
+
+test("period lifecycle: create, activate, end, roll", async () => {
+  const env = createD1Env();
+  const period = await store.createPeriod(env, {
+    name: "Test Period",
+    durationHours: 1,
+  });
+  assert.equal(period.status, "scheduled");
+  const active = await store.activatePeriod(env, period.id);
+  assert.equal(active.status, "active");
+
+  const ended = await store.endPeriod(env, period.id);
+  assert.equal(ended.status, "ended");
+
+  // rollPeriods should open a new period once the previous one ended.
+  const rolled = await store.rollPeriods(
+    env,
+    new Date(Date.now() + 2 * 24 * 60 * 60 * 1000),
+  );
+  assert.equal(rolled.created, true);
+  assert.equal(rolled.period.status, "active");
+  assert.equal(rolled.frequency, "daily");
+});
+
+test("host frequency blocks rolling until its interval elapses", async () => {
+  const env = createD1Env();
+  const period = await store.createPeriod(env, {
+    name: "Freq",
+    durationHours: 1,
+  });
+  await store.activatePeriod(env, period.id);
+  await store.endPeriod(env, period.id);
+
+  const soon = await store.rollPeriods(env, new Date(Date.now() + 60 * 1000));
+  assert.equal(soon.created, false);
+  assert.equal(soon.period, null);
+
+  const later = await store.rollPeriods(
+    env,
+    new Date(Date.now() + 25 * 60 * 60 * 1000),
+  );
+  assert.equal(later.created, true);
+});
+
+test("setHostFrequency validates and persists", async () => {
+  const env = createD1Env();
+  const settings = await store.setHostFrequency(env, "8hours");
+  assert.equal(settings.host_frequency, "8hours");
+  await assert.rejects(
+    () => store.setHostFrequency(env, "5minutes"),
+    /hostFrequency/,
+  );
+});
+
+test("admin access list gates the admin endpoint", async () => {
+  const adminId = "admin-1";
+  const env = createD1Env({ ADMIN_DISCORD_IDS: adminId });
+  const session = {
+    discordUserId: adminId,
+    discordUsername: "Admin",
+    connectedAt: new Date().toISOString(),
+  };
+  const token = getSessionExchangeToken(session, "test-secret");
+  env.DISCORD_SESSION_SECRET = "test-secret";
+
+  const ok = await callHandler(dailyFysc, {
+    method: "GET",
+    url: "/api/daily-fysc/admin",
+    headers: { authorization: `Bearer ${token}` },
+    env,
+  });
+  assert.equal(ok.statusCode, 200);
+  assert.equal(ok.body.admin, true);
+
+  const forbidden = await callHandler(dailyFysc, {
+    method: "GET",
+    url: "/api/daily-fysc/admin",
+    headers: {
+      authorization: `Bearer ${getSessionExchangeToken(
+        { discordUserId: "someone-else", discordUsername: "Other" },
+        "test-secret",
+      )}`,
+    },
+    env,
+  });
+  assert.equal(forbidden.statusCode, 403);
+
+  const unauthorized = await callHandler(dailyFysc, {
+    method: "GET",
+    url: "/api/daily-fysc/admin",
+    env,
+  });
+  assert.equal(unauthorized.statusCode, 401);
+});
+
+test("normal users only see their own subscriber count, admins see all", async () => {
+  const adminId = "admin-1";
+  const env = createD1Env({
+    ADMIN_DISCORD_IDS: adminId,
+    DISCORD_SESSION_SECRET: "test-secret",
+  });
+  const period = await store.createPeriod(env, {
+    name: "Show",
+    durationHours: 24,
+  });
+  await store.activatePeriod(env, period.id);
+
+  // Two channels added through the simple endpoint.
+  await callHandler(dailyFysc, {
+    method: "POST",
+    url: "/api/daily-fysc/add",
+    body: { channelId: "UC_A", name: "Alpha", subscribers: 500 },
+    env,
+  });
+  await callHandler(dailyFysc, {
+    method: "POST",
+    url: "/api/daily-fysc/add",
+    body: { channelId: "UC_B", name: "Beta", subscribers: 900 },
+    env,
+  });
+
+  const userToken = getSessionExchangeToken(
+    { discordUserId: "UC_A", discordUsername: "User A" },
+    "test-secret",
+  );
+  const userResponse = await callHandler(dailyFysc, {
+    method: "GET",
+    url: "/api/daily-fysc",
+    headers: { authorization: `Bearer ${userToken}` },
+    env,
+  });
+  assert.equal(userResponse.statusCode, 200);
+  assert.equal(userResponse.body.admin, false);
+  assert.equal(userResponse.body.entry.channelId, "UC_A");
+  assert.equal(userResponse.body.entries, undefined);
+  assert.equal("subscribers" in userResponse.body, false);
+
+  const adminToken = getSessionExchangeToken(
+    { discordUserId: adminId, discordUsername: "Admin" },
+    "test-secret",
+  );
+  const adminResponse = await callHandler(dailyFysc, {
+    method: "GET",
+    url: "/api/daily-fysc",
+    headers: { authorization: `Bearer ${adminToken}` },
+    env,
+  });
+  assert.equal(adminResponse.body.admin, true);
+  assert.equal(adminResponse.body.entries.length, 2);
+});
+
+test("post endpoint applies growth without weather or nation boosts", async () => {
+  const env = createD1Env();
+  const period = await store.createPeriod(env, {
+    name: "Post",
+    durationHours: 24,
+  });
+  await store.activatePeriod(env, period.id);
+  await callHandler(dailyFysc, {
+    method: "POST",
+    url: "/api/daily-fysc/add",
+    body: { channelId: "UC_POST", name: "Poster", subscribers: 100 },
+    env,
+  });
+
+  const post = await callHandler(dailyFysc, {
+    method: "POST",
+    url: "/api/daily-fysc/post/UC_POST?commandId=short",
+    env,
+  });
+  assert.equal(post.statusCode, 200);
+  assert.equal(post.body.commandId, "short");
+  assert.equal(post.body.commandMultiplier, 1.1);
+  assert.equal(post.body.weatherBoost, undefined);
+  assert.ok(
+    post.body.addedGrowth >= 1000 * 1.1 && post.body.addedGrowth <= 5000 * 1.1,
+  );
+  assert.ok(post.body.subscribers >= 100);
+});
+
+test("add endpoint rejects unknown command/period states cleanly and works via query", async () => {
+  const env = createD1Env();
+  const noPeriod = await callHandler(dailyFysc, {
+    method: "POST",
+    url: "/api/daily-fysc/add",
+    body: { channelId: "UC_X" },
+    env,
+  });
+  assert.equal(noPeriod.statusCode, 409);
+
+  await store.activatePeriod(
+    env,
+    (await store.createPeriod(env, { name: "Q", durationHours: 24 })).id,
+  );
+  const added = await callHandler(dailyFysc, {
+    method: "GET",
+    url: "/api/daily-fysc/add?channelId=UC_QUERY&name=Query",
+    env,
+  });
+  assert.equal(added.statusCode, 200);
+  assert.equal(added.body.entry.channelId, "UC_QUERY");
+});
+
+test("stream start/stop is reflected in stream-status and protected by token", async () => {
+  const env = createD1Env({ DAILY_FYSC_STREAM_TOKEN: "stream-token" });
+  const period = await store.createPeriod(env, {
+    name: "Stream",
+    durationHours: 24,
+  });
+  await store.activatePeriod(env, period.id);
+
+  const denied = await callHandler(dailyFysc, {
+    method: "GET",
+    url: "/api/daily-fysc/stream-status",
+    env,
+  });
+  assert.equal(denied.statusCode, 403);
+
+  await store.setPeriodStream(env, period.id, {
+    url: "https://youtube.com/live/x",
+  });
+  const status = await callHandler(dailyFysc, {
+    method: "GET",
+    url: "/api/daily-fysc/stream-status",
+    headers: { "x-daily-fysc-token": "stream-token" },
+    env,
+  });
+  assert.equal(status.statusCode, 200);
+  assert.equal(status.body.shouldStream, true);
+  assert.equal(status.body.streamUrl, "https://youtube.com/live/x");
+
+  await store.stopPeriodStream(env, period.id);
+  const stopped = await callHandler(dailyFysc, {
+    method: "GET",
+    url: "/api/daily-fysc/stream-status",
+    headers: { "x-daily-fysc-token": "stream-token" },
+    env,
+  });
+  assert.equal(stopped.body.shouldStream, false);
+});

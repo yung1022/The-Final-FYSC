@@ -5,6 +5,8 @@ import discordLogin from '../server-handlers/discord/login.js';
 import discordCallback from '../server-handlers/discord/callback.js';
 import discordMe from '../server-handlers/discord/me.js';
 import youtubePost from '../server-handlers/yt/post/[channelId].js';
+import dailyFysc from '../server-handlers/daily-fysc.js';
+import { rollPeriods } from '../server-handlers/lib/daily-fysc-store.js';
 import { runHandler } from './node-handler.js';
 
 // Vercel route files are CommonJS modules; under nodejs_compat their require
@@ -25,13 +27,20 @@ const routes = new Map([
   ['/api/discord/login', api(discordLogin)],
   ['/api/discord/callback', api(discordCallback)],
   ['/api/discord/me', api(discordMe)],
+  ['/api/daily-fysc', api(dailyFysc)],
+  ['/api/daily-fysc/add', api(dailyFysc)],
+  ['/api/daily-fysc/admin', api(dailyFysc)],
+  ['/api/daily-fysc/stream', api(dailyFysc)],
+  ['/api/daily-fysc/stream-status', api(dailyFysc)],
 ]);
 
 function matchRoute(path) {
   return routes.get(path)
     ?? (/^\/api\/leaderboard\/[^/]+$/.test(path) ? api(leaderboard) : null)
     ?? (/^\/api\/connect\/[^/]+$/.test(path) ? api(connect) : null)
-    ?? (/^\/api\/yt\/post\/[^/]+$/.test(path) ? api(youtubePost) : null);
+    ?? (/^\/api\/yt\/post\/[^/]+$/.test(path) ? api(youtubePost) : null)
+    ?? (/^\/api\/daily-fysc\/add\/[^/]+$/.test(path) ? api(dailyFysc) : null)
+    ?? (/^\/api\/daily-fysc\/post\/[^/]+$/.test(path) ? api(dailyFysc) : null);
 }
 
 async function applyBearerSession(request, env, path) {
@@ -167,6 +176,15 @@ export default {
       if (backfilled.length) console.log(`Refreshed ${backfilled.length} fallback YouTube profiles`);
     } catch (error) {
       console.error('YouTube profile backfill failed', error);
+    }
+
+    // Daily FYSC: open the next period when the current one has ended and the
+    // configured host frequency (daily / 3 days / 8 hours) has elapsed.
+    try {
+      const rolled = await rollPeriods(env, new Date(controller.scheduledTime));
+      if (rolled.created && rolled.period) console.log(`Started Daily FYSC period ${rolled.period.id}`);
+    } catch (error) {
+      console.error('Daily FYSC period roll failed', error);
     }
   },
 };
