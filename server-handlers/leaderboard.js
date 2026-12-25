@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const { displayedSubscribers, sortByDisplayedSubscribers } = require('../lib/offline-growth');
 const { getNationWeather, territoriesForNation, territoryCurrent, moonNightIcon, createAdvancedRandom } = require('../lib/nationality-weather');
 const { getSessionFromRequest, requireDiscordSession } = require('./lib/discord-auth');
+const { fetchYouTubeChannelProfileWithSource } = require('../lib/youtube-channel');
 const {
   DEFAULT_NATION_ID,
   createHttpError,
@@ -331,6 +332,62 @@ async function readEntry(userId) {
 
 async function addEntry(entry) {
   return writeEntry({ ...entry, id: entry.userId }, entry.userId);
+}
+
+const YT_PROFILE_REFRESH_CONCURRENCY = 5;
+
+/**
+ * Entries written before the YouTube Data API existed (or while scraping) carry
+ * the page-scraped name/avatar. Re-fetch those through the Data API in the
+ * background so the stored profile stops depending on the fallback scrape.
+ * Returns the list of channel IDs that were refreshed.
+ */
+async function refreshFallbackYouTubeProfiles(options = {}) {
+  const { onlyFallback = true } = options;
+  const entries = await readEntries();
+  const targets = entries.filter((entry) => {
+    const channelId = String(entry?.ytid || entry?.youtubeChannelId || '').trim();
+    if (!channelId) return false;
+    if (!onlyFallback) return true;
+    // An entry with no recorded source was produced by the scrape fallback; an
+    // entry explicitly recorded as "api" already has authoritative metadata.
+    return entry.youtubeProfileSource !== 'api';
+  });
+
+  const refreshed = [];
+  let cursor = 0;
+  async function worker() {
+    while (cursor < targets.length) {
+      const entry = targets[cursor++];
+      const channelId = String(entry?.ytid || entry?.youtubeChannelId || '').trim();
+      try {
+        const { profile, source } = await fetchYouTubeChannelProfileWithSource(channelId);
+        if (source !== 'api' || (!profile.name && !profile.image)) continue;
+        const userId = String(entry.userId || entry.id || '').trim();
+        if (!userId) continue;
+        const patch = {
+          youtubeName: profile.name || entry.youtubeName || null,
+          youtubeImage: profile.image || entry.youtubeImage || null,
+          youtubeProfileSource: 'api',
+          updatedAt: new Date().toISOString(),
+        };
+        // Only overwrite the display name when it was the old YouTube name (or
+        // missing); a Discord rename must not be clobbered by the YouTube title.
+        if (!entry.name || entry.name === entry.youtubeName || entry.name === entry.youtubeImage) {
+          patch.name = entry.youtubeName ? profile.name || entry.name : entry.name || profile.name;
+        }
+        if (!entry.image || entry.image === entry.youtubeImage) {
+          patch.image = entry.youtubeImage ? profile.image || entry.image : entry.image || profile.image;
+        }
+        await patchEntry(patch, userId);
+        refreshed.push(channelId);
+      } catch (_) {
+        // Ignore individual failures; the next pass retries them.
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(YT_PROFILE_REFRESH_CONCURRENCY, targets.length) }, worker));
+  return refreshed;
 }
 
 function readBody(req) {
@@ -1128,3 +1185,4 @@ module.exports = handler;
 module.exports.getWeatherForNation = weatherForNation;
 module.exports.attachTerritories = attachTerritories;
 module.exports.perturbCurrentHour = perturbCurrentHour;
+module.exports.refreshFallbackYouTubeProfiles = refreshFallbackYouTubeProfiles;

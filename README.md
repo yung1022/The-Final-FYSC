@@ -30,7 +30,10 @@ npx wrangler secret put DISCORD_CLIENT_SECRET --config worker/wrangler.jsonc
 npx wrangler secret put DISCORD_REDIRECT_URI --config worker/wrangler.jsonc
 npx wrangler secret put FRONTEND_ORIGIN --config worker/wrangler.jsonc
 npx wrangler secret put CORS_ORIGINS --config worker/wrangler.jsonc
+npx wrangler secret put YOUTUBE_API_KEY --config worker/wrangler.jsonc
 ```
+
+`YOUTUBE_API_KEY` is a YouTube Data API v3 key used to fetch channel names and avatars via `channels.list` (without it the code falls back to scraping the public channel page, which is prone to breaking).
 
 `DISCORD_REDIRECT_URI` is the callback URL `https://<your-worker-host>/api/discord/callback`. `FRONTEND_ORIGIN` is the exact frontend origin (for example `https://the-final-fysc.vercel.app`). `CORS_ORIGINS` is a comma-separated allowlist, for example `https://the-final-fysc.vercel.app,http://localhost:3000,http://127.0.0.1:3000`. Add the production callback URL to Discord's OAuth2 redirect allowlist. Use a long, random `DISCORD_SESSION_SECRET`. Never commit secret values.
 

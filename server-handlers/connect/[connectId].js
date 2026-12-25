@@ -1,6 +1,6 @@
 const { normalizeConnectId } = require('../lib/discord-auth');
 const { ensureDefaultMembership } = require('../../lib/nationality-store');
-const { fetchYouTubeChannelProfile } = require('../../lib/youtube-channel');
+const { fetchYouTubeChannelProfileWithSource } = require('../../lib/youtube-channel');
 
 function firebaseUrl(path = '') {
   const FIREBASE_URL = process.env.FIREBASE_DB_URL?.replace(/\/$/, '');
@@ -125,7 +125,7 @@ module.exports = async function handler(req, res) {
           // so the yt/post feed and leaderboard read it with no Discord involved.
           const channelKey = encodeURIComponent(channel);
           const existingEntry = await readFirebaseRecord(`leaderboard/${channelKey}`);
-          const profile = await fetchYouTubeChannelProfile(channel);
+          const { profile, source: youtubeProfileSource } = await fetchYouTubeChannelProfileWithSource(channel);
           const now = new Date().toISOString();
           const entry = {
             ...(existingEntry && typeof existingEntry === 'object' ? existingEntry : {}),
@@ -136,6 +136,7 @@ module.exports = async function handler(req, res) {
             discordUserId: null,
             youtubeName: profile.name || existingEntry?.youtubeName || null,
             youtubeImage: profile.image || existingEntry?.youtubeImage || null,
+            youtubeProfileSource,
             // Name = @handle, image = channel avatar (YouTube page metadata);
             // fall back to whatever the entry had, then a generic label.
             name: profile.name || existingEntry?.youtubeName || existingEntry?.name || `Channel ${channel}`,
@@ -161,11 +162,12 @@ module.exports = async function handler(req, res) {
 
         const userPath = `leaderboard/${encodeURIComponent(userId)}`;
         const userRecord = await readFirebaseRecord(userPath);
-        const profile = await fetchYouTubeChannelProfile(channel);
+        const { profile, source: youtubeProfileSource } = await fetchYouTubeChannelProfileWithSource(channel);
         const updatedUserRecord = {
           ...(userRecord && typeof userRecord === 'object' ? userRecord : {}),
           userId,
           ytid: channel,
+          youtubeProfileSource,
           updatedAt: new Date().toISOString(),
         };
 
@@ -298,7 +300,7 @@ module.exports = async function handler(req, res) {
         // YouTube-only connect via POST (no Discord) — same channel-keyed entry.
         const channelKey = encodeURIComponent(channel);
         const existingEntry = await readFirebaseRecord(`leaderboard/${channelKey}`);
-        const profile = await fetchYouTubeChannelProfile(channel);
+        const { profile, source: youtubeProfileSource } = await fetchYouTubeChannelProfileWithSource(channel);
         const now = new Date().toISOString();
         const entry = {
           ...(existingEntry && typeof existingEntry === 'object' ? existingEntry : {}),
@@ -309,6 +311,7 @@ module.exports = async function handler(req, res) {
           discordUserId: null,
           youtubeName: profile.name || existingEntry?.youtubeName || existingEntry?.name || null,
           youtubeImage: profile.image || existingEntry?.youtubeImage || existingEntry?.image || null,
+          youtubeProfileSource,
           name: profile.name || existingEntry?.youtubeName || existingEntry?.name || `Channel ${channel}`,
           image: profile.image || existingEntry?.youtubeImage || existingEntry?.image || null,
           subscribers: Number(existingEntry?.subscribers ?? 0),
@@ -332,11 +335,12 @@ module.exports = async function handler(req, res) {
 
       const userPath = `leaderboard/${encodeURIComponent(userId)}`;
       const userRecord = await readFirebaseRecord(userPath);
-      const profile = await fetchYouTubeChannelProfile(channel);
+      const { profile, source: youtubeProfileSource } = await fetchYouTubeChannelProfileWithSource(channel);
       const updatedUserRecord = {
         ...(userRecord && typeof userRecord === 'object' ? userRecord : {}),
         userId,
         ytid: channel,
+        youtubeProfileSource,
         updatedAt: new Date().toISOString(),
       };
       // Migrate a YouTube-only entry to the Discord identity when one exists.

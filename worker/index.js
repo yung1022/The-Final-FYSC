@@ -159,5 +159,14 @@ export default {
     if (!response.ok) throw new Error(`Scheduled ${refresh} refresh failed: HTTP ${response.status}`);
     const { refreshed } = await response.json();
     console.log(`Refreshed ${refresh} weather for ${refreshed} nationalities`);
+
+    // Backfill YouTube channel profiles that were stored by the scrape fallback
+    // so they get the authoritative name/avatar from the Data API.
+    try {
+      const backfilled = await leaderboard.refreshFallbackYouTubeProfiles();
+      if (backfilled.length) console.log(`Refreshed ${backfilled.length} fallback YouTube profiles`);
+    } catch (error) {
+      console.error('YouTube profile backfill failed', error);
+    }
   },
 };
