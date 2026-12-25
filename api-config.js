@@ -52,7 +52,7 @@
   // Paths that need the Discord session on a GET. Everything else is public,
   // and skipping the Authorization header on public GETs avoids the CORS
   // preflight (OPTIONS 204) the custom header would otherwise trigger.
-  var AUTH_GET_PATHS = /^\/api\/(discord\/me|connect\/generate|leaderboard\/nationality)(\?|$)/;
+  var AUTH_GET_PATHS = /^\/api\/(discord\/me|connect\/generate|leaderboard\/nationality|daily-fysc\/admin|daily-fysc\/stream-status)(\?|$)/;
 
   function fetchWithToken(path, options, token) {
     var requestOptions = Object.assign({}, options || {});
