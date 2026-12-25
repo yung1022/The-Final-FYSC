@@ -368,11 +368,12 @@
               <td><span class="pill ${escapeHtml(period.status)}">${escapeHtml(period.status)}</span></td>
               <td>${fmtDate(period.startsAt)}</td>
               <td>${fmtDate(period.endsAt)}</td>
-              <td>${period.streamStartedAt ? "Live since " + fmtDate(period.streamStartedAt) : "-"}</td>
+              <td>${period.streamStartedAt ? "Live since " + fmtDate(period.streamStartedAt) + (period.streamEndsAt ? " · ends " + fmtDate(period.streamEndsAt) : "") : "-"}</td>
               <td>
                 <div class="actions">
                   ${period.status !== "active" ? `<button class="secondary" data-action="activate" data-period="${escapeHtml(period.id)}">Activate</button>` : ""}
                   ${period.status === "active" ? `<button class="secondary" data-action="end" data-period="${escapeHtml(period.id)}">End</button>` : ""}
+                  <input type="number" min="0.25" step="0.25" value="${escapeHtml(period.streamDurationHours || 2)}" data-duration-for="${escapeHtml(period.id)}" title="Stream length in hours" style="width:84px;padding:7px 8px;font-size:12px" />
                   <button class="secondary" data-action="start-stream" data-period="${escapeHtml(period.id)}">Start stream</button>
                   <button class="secondary" data-action="stop-stream" data-period="${escapeHtml(period.id)}">Stop stream</button>
                   <button class="danger" data-action="delete" data-period="${escapeHtml(period.id)}">Delete</button>
@@ -434,7 +435,14 @@
           !window.confirm("Delete this period and all its entries?")
         )
           return;
-        adminAction({ action, periodId });
+        const payload = { action, periodId };
+        if (action === "start-stream") {
+          const durationInput = periodsBodyEl.querySelector(
+            `input[data-duration-for="${periodId}"]`,
+          );
+          payload.durationHours = Number(durationInput?.value) || undefined;
+        }
+        adminAction(payload);
       });
 
       document

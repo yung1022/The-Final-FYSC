@@ -447,13 +447,16 @@ async function handleAdmin(req, res, url) {
       });
     const period = await store.setPeriodStream(req.env, periodId, {
       url: body.streamUrl,
+      durationHours: body.durationHours,
     });
     sendJson(res, 200, {
       period,
       stream: {
-        shouldStream: true,
+        shouldStream: store.isStreamLive(period),
         periodId,
         streamStartedAt: period.streamStartedAt,
+        streamDurationHours: period.streamDurationHours,
+        streamEndsAt: period.streamEndsAt,
       },
     });
     return;
@@ -495,12 +498,14 @@ async function handleStream(req, res, url) {
 
   if (url.pathname.endsWith("/stream-status")) {
     const period = await store.getActivePeriod(req.env);
-    const shouldStream = Boolean(period?.streamStartedAt);
+    const shouldStream = store.isStreamLive(period);
     sendJson(res, 200, {
       shouldStream,
       periodId: period?.id || null,
       periodName: period?.name || null,
       streamStartedAt: period?.streamStartedAt || null,
+      streamDurationHours: period?.streamDurationHours || null,
+      streamEndsAt: period?.streamEndsAt || null,
       streamUrl: period?.streamUrl || null,
     });
     return;

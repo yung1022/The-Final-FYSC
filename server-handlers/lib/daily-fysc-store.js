@@ -158,6 +158,9 @@ function mapPeriod(row) {
     endedAt: row.ended_at || null,
     streamStartedAt: row.stream_started_at || null,
     streamUrl: row.stream_url || null,
+    streamDurationHours:
+      row.stream_duration_hours != null ? Number(row.stream_duration_hours) : null,
+    streamEndsAt: row.stream_ends_at || null,
     notes: row.notes || null,
   };
 }
@@ -245,7 +248,9 @@ async function deletePeriod(env, periodId) {
   await db.prepare("DELETE FROM periods WHERE id = ?").bind(periodId).run();
 }
 
-async function setPeriodStream(env, periodId, { url } = {}) {
+const DEFAULT_STREAM_DURATION_HOURS = 2;
+
+async function setPeriodStream(env, periodId, { url, durationHours } = {}) {
   const db = getDb(env);
   const period = await getPeriod(env, periodId);
   if (!period) {
@@ -254,11 +259,18 @@ async function setPeriodStream(env, periodId, { url } = {}) {
     throw error;
   }
   const streamUrl = sanitizeString(url);
+  const hours = Number(durationHours) > 0
+    ? Number(durationHours)
+    : (period.streamDurationHours || DEFAULT_STREAM_DURATION_HOURS);
+  const startedAt = new Date();
+  const endsAt = new Date(
+    startedAt.getTime() + hours * 60 * 60 * 1000,
+  ).toISOString();
   await db
     .prepare(
-      "UPDATE periods SET stream_started_at = ?, stream_url = ? WHERE id = ?",
+      "UPDATE periods SET stream_started_at = ?, stream_url = ?, stream_duration_hours = ?, stream_ends_at = ? WHERE id = ?",
     )
-    .bind(nowIso(), streamUrl, periodId)
+    .bind(startedAt.toISOString(), streamUrl, hours, endsAt, periodId)
     .run();
   return getPeriod(env, periodId);
 }
@@ -272,10 +284,25 @@ async function stopPeriodStream(env, periodId) {
     throw error;
   }
   await db
-    .prepare("UPDATE periods SET stream_started_at = NULL WHERE id = ?")
+    .prepare(
+      "UPDATE periods SET stream_started_at = NULL, stream_ends_at = NULL WHERE id = ?",
+    )
     .bind(periodId)
     .run();
   return getPeriod(env, periodId);
+}
+
+/**
+ * Whether the active period's stream should be running right now. A stream
+ * stops automatically once the admin-set duration has elapsed.
+ */
+function isStreamLive(period, now = new Date()) {
+  if (!period?.streamStartedAt) return false;
+  if (period.streamEndsAt) {
+    const endsAt = new Date(period.streamEndsAt).getTime();
+    if (Number.isFinite(endsAt) && now.getTime() >= endsAt) return false;
+  }
+  return true;
 }
 
 /**
@@ -572,6 +599,8 @@ module.exports = {
   deletePeriod,
   setPeriodStream,
   stopPeriodStream,
+  isStreamLive,
+  DEFAULT_STREAM_DURATION_HOURS,
   rollPeriods,
   listEntries,
   getEntry,

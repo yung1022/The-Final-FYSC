@@ -12,6 +12,8 @@ CREATE TABLE IF NOT EXISTS periods (
   ended_at TEXT,
   stream_started_at TEXT,
   stream_url TEXT,
+  stream_duration_hours REAL,
+  stream_ends_at TEXT,
   notes TEXT
 );
 

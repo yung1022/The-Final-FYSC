@@ -58,16 +58,17 @@ The deployed endpoints include `/api/leaderboard` (including `top50`, per-user, 
 
 Daily FYSC is a YouTube-only competition with no nations or weather. A normal user sees only their own subscriber count; the admin panel (`/stats/daily-fysc-admin.html`, Discord login + access list) manages periods, the cron host schedule (every day / every 3 days / every 8 hours at the lowest) and livestream state.
 
-1. Create the D1 database and apply the migration:
+1. Create the D1 database and apply the migrations:
    ```powershell
    npx wrangler d1 create daily-fysc --config worker/wrangler.jsonc
    npx wrangler d1 migrations apply daily-fysc --remote --config worker/wrangler.jsonc
    ```
-   Put the printed `database_id` into `d1_databases[0].database_id` in `worker/wrangler.jsonc` (the binding is `DB`).
+   **Important:** `wrangler d1 create` prints a real `database_id` (a UUID). Copy it into `d1_databases[0].database_id` in `worker/wrangler.jsonc` — replace the `00000000-0000-0000-0000-000000000000` placeholder. The Worker will not deploy until a valid `database_id` from your own account is set (Cloudflare error 10021: "binding DB of type d1 must have a valid database_id specified").
+   Already created the database before the stream-duration change? Apply the second migration: `npx wrangler d1 migrations apply daily-fysc --remote --config worker/wrangler.jsonc` (it adds `stream_duration_hours` and `stream_ends_at`).
 2. Add a channel (no connect code required): `POST /api/daily-fysc/add` with `{ "channelId": "UC..." }` (optional `name`, `image`, `subscribers`).
 3. Post growth: `POST /api/daily-fysc/post/UC...` (or `?commandId=video|short`). Same growth math as `/api/yt/post`, without weather/nation multipliers.
 4. The hourly Worker cron calls `rollPeriods` to open the next period according to the configured host frequency.
-5. The GitHub Actions workflow `.github/workflows/daily-fysc-livestream.yml` polls `/api/daily-fysc/stream-status` and starts/stops the stream command when the admin toggles it. Configure repository variables `DAILY_FYSC_API_URL`, `DAILY_FYSC_STREAM_COMMAND` and secrets `DAILY_FYSC_STREAM_TOKEN`, `YOUTUBE_STREAM_KEY`.
+5. **Livestream duration is admin-set.** Starting a stream in the admin panel writes `stream_duration_hours` and `stream_ends_at` on the period; `/api/daily-fysc/stream-status` returns `shouldStream=false` automatically once that time passes. The GitHub Actions workflow `.github/workflows/daily-fysc-livestream.yml` starts the stream command, keeps it running until the admin-set duration elapses (or the admin presses Stop), and then stops it. Configure repository variables `DAILY_FYSC_API_URL`, `DAILY_FYSC_STREAM_COMMAND` and secrets `DAILY_FYSC_STREAM_TOKEN`, `YOUTUBE_STREAM_KEY`.
 
 Serve the repository root with a local static web server (rather than opening HTML pages with `file://`, which can block browser requests). The default frontend setup expects `http://localhost:3000`; add that origin to the local-only `.dev.vars` `CORS_ORIGINS` when running the Worker locally. If you use a different API Worker host, update its URL in `api-config.js`.
 

@@ -68,22 +68,29 @@ function createFakeD1() {
       return;
     }
     if (
-      /^UPDATE periods SET stream_started_at = \?, stream_url = \? WHERE id = \?/i.test(
+      /^UPDATE periods SET stream_started_at = \?, stream_url = \?, stream_duration_hours = \?, stream_ends_at = \? WHERE id = \?/i.test(
         text,
       )
     ) {
-      const row = periods.get(params[2]);
+      const row = periods.get(params[4]);
       if (row) {
         row.stream_started_at = params[0];
         row.stream_url = params[1];
+        row.stream_duration_hours = params[2];
+        row.stream_ends_at = params[3];
       }
       return;
     }
     if (
-      /^UPDATE periods SET stream_started_at = NULL WHERE id = \?/i.test(text)
+      /^UPDATE periods SET stream_started_at = NULL, stream_ends_at = NULL WHERE id = \?/i.test(
+        text,
+      )
     ) {
       const row = periods.get(params[0]);
-      if (row) row.stream_started_at = null;
+      if (row) {
+        row.stream_started_at = null;
+        row.stream_ends_at = null;
+      }
       return;
     }
     if (/^DELETE FROM period_entries WHERE period_id = \?/i.test(text)) {
@@ -485,4 +492,65 @@ test("stream start/stop is reflected in stream-status and protected by token", a
     env,
   });
   assert.equal(stopped.body.shouldStream, false);
+});
+
+test("stream lasts the admin-set duration and stops automatically when it elapses", async () => {
+  const env = createD1Env();
+  const period = await store.createPeriod(env, { name: "Timed", durationHours: 24 });
+  await store.activatePeriod(env, period.id);
+
+  const started = await store.setPeriodStream(env, period.id, {
+    url: "https://youtube.com/live/timed",
+    durationHours: 1.5,
+  });
+  assert.equal(started.streamDurationHours, 1.5);
+  assert.ok(started.streamEndsAt);
+  assert.equal(store.isStreamLive(started), true);
+
+  // One minute before the end the stream is still live.
+  const beforeEnd = new Date(new Date(started.streamEndsAt).getTime() - 60 * 1000);
+  assert.equal(store.isStreamLive(started, beforeEnd), true);
+
+  // At/after the end time it stops automatically.
+  const atEnd = new Date(started.streamEndsAt);
+  assert.equal(store.isStreamLive(started, atEnd), false);
+  const afterEnd = new Date(new Date(started.streamEndsAt).getTime() + 1000);
+  assert.equal(store.isStreamLive(started, afterEnd), false);
+});
+
+test("admin start-stream accepts durationHours and stream-status exposes the end time", async () => {
+  const adminId = "admin-1";
+  const env = createD1Env({
+    ADMIN_DISCORD_IDS: adminId,
+    DISCORD_SESSION_SECRET: "test-secret",
+    DAILY_FYSC_STREAM_TOKEN: "stream-token",
+  });
+  const period = await store.createPeriod(env, { name: "AdminTimed", durationHours: 24 });
+  await store.activatePeriod(env, period.id);
+
+  const token = getSessionExchangeToken(
+    { discordUserId: adminId, discordUsername: "Admin" },
+    "test-secret",
+  );
+  const start = await callHandler(dailyFysc, {
+    method: "POST",
+    url: "/api/daily-fysc/admin",
+    headers: { authorization: `Bearer ${token}` },
+    body: { action: "start-stream", periodId: period.id, durationHours: 3, streamUrl: "https://youtube.com/live/a" },
+    env,
+  });
+  assert.equal(start.statusCode, 200);
+  assert.equal(start.body.stream.shouldStream, true);
+  assert.equal(start.body.stream.streamDurationHours, 3);
+  assert.ok(start.body.stream.streamEndsAt);
+
+  const status = await callHandler(dailyFysc, {
+    method: "GET",
+    url: "/api/daily-fysc/stream-status",
+    headers: { "x-daily-fysc-token": "stream-token" },
+    env,
+  });
+  assert.equal(status.body.streamDurationHours, 3);
+  assert.equal(status.body.streamEndsAt, start.body.stream.streamEndsAt);
+  assert.equal(status.body.shouldStream, true);
 });
