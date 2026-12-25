@@ -31,6 +31,88 @@ function getDb(env) {
   return db;
 }
 
+/**
+ * Idempotent schema creation. Lets the tables be created on first use (e.g.
+ * from a phone, with no `wrangler d1 migrations apply`) without a separate
+ * migration step. Each statement is IF NOT EXISTS so it is safe to re-run.
+ */
+const SCHEMA_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS periods (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'scheduled',
+    created_at TEXT NOT NULL,
+    starts_at TEXT NOT NULL,
+    ends_at TEXT,
+    ended_at TEXT,
+    stream_started_at TEXT,
+    stream_url TEXT,
+    stream_duration_hours REAL,
+    stream_ends_at TEXT,
+    notes TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS period_entries (
+    period_id TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    user_id TEXT,
+    name TEXT,
+    image TEXT,
+    subscribers REAL NOT NULL DEFAULT 0,
+    growth REAL NOT NULL DEFAULT 0,
+    ytgrowth REAL NOT NULL DEFAULT 0,
+    tempsub REAL NOT NULL DEFAULT 0,
+    ytofflineduration INTEGER NOT NULL DEFAULT 0,
+    offlineduration INTEGER NOT NULL DEFAULT 0,
+    video INTEGER NOT NULL DEFAULT 0,
+    short INTEGER NOT NULL DEFAULT 0,
+    last_post_at TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (period_id, channel_id),
+    FOREIGN KEY (period_id) REFERENCES periods(id) ON DELETE CASCADE
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_period_entries_period ON period_entries(period_id)`,
+  `CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+];
+
+async function ensureSchema(env) {
+  const db = getDb(env);
+  if (typeof db.batch === "function") {
+    await db.batch(SCHEMA_STATEMENTS.map((sql) => db.prepare(sql)));
+  } else {
+    for (const sql of SCHEMA_STATEMENTS) {
+      await db.prepare(sql).run();
+    }
+  }
+  // Databases created before the stream-duration columns were added: add the
+  // columns if they are missing (ALTER TABLE ADD COLUMN has no IF NOT EXISTS).
+  for (const [column, type] of [
+    ["stream_duration_hours", "REAL"],
+    ["stream_ends_at", "TEXT"],
+  ]) {
+    try {
+      await db.prepare(`ALTER TABLE periods ADD COLUMN ${column} ${type}`).run();
+    } catch (_) {
+      // Column already exists.
+    }
+  }
+}
+
+const schemaReady = new WeakSet();
+
+/** Run ensureSchema once per D1 binding instance (per Worker isolate). */
+async function withSchema(env) {
+  const db = getDb(env);
+  if (!schemaReady.has(db)) {
+    await ensureSchema(env);
+    schemaReady.add(db);
+  }
+  return db;
+}
+
 function nowIso() {
   return new Date().toISOString();
 }
@@ -86,7 +168,7 @@ function hostIntervalMs(frequency = DEFAULT_HOST_FREQUENCY) {
 }
 
 async function readSettings(env) {
-  const db = getDb(env);
+  const db = await withSchema(env);
   const result = await db.prepare("SELECT key, value FROM settings").all();
   const settings = {};
   for (const row of result?.results || []) {
@@ -97,7 +179,7 @@ async function readSettings(env) {
 }
 
 async function writeSetting(env, key, value) {
-  const db = getDb(env);
+  const db = await withSchema(env);
   await db
     .prepare(
       `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
@@ -120,7 +202,7 @@ async function setHostFrequency(env, frequency) {
 }
 
 async function listPeriods(env) {
-  const db = getDb(env);
+  const db = await withSchema(env);
   const result = await db
     .prepare("SELECT * FROM periods ORDER BY starts_at DESC")
     .all();
@@ -128,7 +210,7 @@ async function listPeriods(env) {
 }
 
 async function getPeriod(env, periodId) {
-  const db = getDb(env);
+  const db = await withSchema(env);
   const row = await db
     .prepare("SELECT * FROM periods WHERE id = ?")
     .bind(periodId)
@@ -137,7 +219,7 @@ async function getPeriod(env, periodId) {
 }
 
 async function getActivePeriod(env) {
-  const db = getDb(env);
+  const db = await withSchema(env);
   const row = await db
     .prepare(
       "SELECT * FROM periods WHERE status = 'active' ORDER BY starts_at DESC LIMIT 1",
@@ -169,7 +251,7 @@ async function createPeriod(
   env,
   { name, startsAt, durationHours, notes } = {},
 ) {
-  const db = getDb(env);
+  const db = await withSchema(env);
   const cleanName =
     sanitizeString(name) ||
     `Daily FYSC ${new Date().toISOString().slice(0, 10)}`;
@@ -203,7 +285,7 @@ async function createPeriod(
 }
 
 async function activatePeriod(env, periodId) {
-  const db = getDb(env);
+  const db = await withSchema(env);
   const period = await getPeriod(env, periodId);
   if (!period) {
     const error = new Error("Period not found");
@@ -225,7 +307,7 @@ async function activatePeriod(env, periodId) {
 }
 
 async function endPeriod(env, periodId) {
-  const db = getDb(env);
+  const db = await withSchema(env);
   const period = await getPeriod(env, periodId);
   if (!period) {
     const error = new Error("Period not found");
@@ -240,7 +322,7 @@ async function endPeriod(env, periodId) {
 }
 
 async function deletePeriod(env, periodId) {
-  const db = getDb(env);
+  const db = await withSchema(env);
   await db
     .prepare("DELETE FROM period_entries WHERE period_id = ?")
     .bind(periodId)
@@ -251,7 +333,7 @@ async function deletePeriod(env, periodId) {
 const DEFAULT_STREAM_DURATION_HOURS = 2;
 
 async function setPeriodStream(env, periodId, { url, durationHours } = {}) {
-  const db = getDb(env);
+  const db = await withSchema(env);
   const period = await getPeriod(env, periodId);
   if (!period) {
     const error = new Error("Period not found");
@@ -276,7 +358,7 @@ async function setPeriodStream(env, periodId, { url, durationHours } = {}) {
 }
 
 async function stopPeriodStream(env, periodId) {
-  const db = getDb(env);
+  const db = await withSchema(env);
   const period = await getPeriod(env, periodId);
   if (!period) {
     const error = new Error("Period not found");
@@ -311,7 +393,7 @@ function isStreamLive(period, now = new Date()) {
  * the last period per the configured host frequency, open the next one.
  */
 async function rollPeriods(env, now = new Date()) {
-  const db = getDb(env);
+  const db = await withSchema(env);
   const settings = await readSettings(env);
   const frequency = settings.host_frequency;
   const active = await getActivePeriod(env);
@@ -353,7 +435,7 @@ async function rollPeriods(env, now = new Date()) {
 }
 
 async function listEntries(env, periodId) {
-  const db = getDb(env);
+  const db = await withSchema(env);
   const result = await db
     .prepare(
       "SELECT * FROM period_entries WHERE period_id = ? ORDER BY subscribers DESC",
@@ -364,7 +446,7 @@ async function listEntries(env, periodId) {
 }
 
 async function getEntry(env, periodId, channelId) {
-  const db = getDb(env);
+  const db = await withSchema(env);
   const row = await db
     .prepare(
       "SELECT * FROM period_entries WHERE period_id = ? AND channel_id = ?",
@@ -409,7 +491,7 @@ function displayedSubscribers(entry, currentUnixTimeValue = currentUnixTime()) {
 }
 
 async function upsertEntry(env, periodId, channelId, patch = {}) {
-  const db = getDb(env);
+  const db = await withSchema(env);
   const existing = await getEntry(env, periodId, channelId);
   const now = nowIso();
   const next = {
@@ -583,6 +665,8 @@ module.exports = {
   ALLOWED_HOST_FREQUENCIES,
   DEFAULT_HOST_FREQUENCY,
   getDb,
+  ensureSchema,
+  withSchema,
   slugifyPeriodName,
   newPeriodId,
   hostIntervalMs,

@@ -17,6 +17,14 @@ function createFakeD1() {
 
   function run(sql, params) {
     const text = String(sql).replace(/\s+/g, " ").trim();
+    // Schema statements from ensureSchema: treat as a no-op in the fake DB.
+    if (/^CREATE TABLE IF NOT EXISTS/i.test(text) || /^CREATE INDEX IF NOT EXISTS/i.test(text)) {
+      return;
+    }
+    if (/^ALTER TABLE periods ADD COLUMN/i.test(text)) {
+      // Column already exists in the fake schema (it is created inline).
+      throw new Error("duplicate column name");
+    }
     if (/^INSERT INTO settings/i.test(text)) {
       settings.set(params[0], params[1]);
       return;
@@ -196,6 +204,7 @@ function createFakeD1() {
     prepare(sql) {
       let bound = [];
       return {
+        __sql: sql,
         bind(...params) {
           bound = params;
           return this;
@@ -211,6 +220,11 @@ function createFakeD1() {
           return first(sql, bound);
         },
       };
+    },
+    async batch(statements) {
+      for (const statement of statements) {
+        await statement.run();
+      }
     },
   };
 }

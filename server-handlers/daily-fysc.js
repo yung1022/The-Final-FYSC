@@ -437,6 +437,14 @@ async function handleAdmin(req, res, url) {
     return;
   }
 
+  if (action === "ensure-schema") {
+    // Creates the Daily FYSC tables if they are missing — a no-CLI path for
+    // mobile / dashboard-only deploys.
+    await store.ensureSchema(req.env);
+    sendJson(res, 200, { schemaReady: true });
+    return;
+  }
+
   if (action === "start-stream") {
     const periodId =
       sanitizeString(body.periodId) ||
