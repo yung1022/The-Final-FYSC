@@ -3,22 +3,19 @@ name: Daily FYSC Livestream
 # Hosts the Daily FYSC livestream on YouTube for the duration the admin set.
 #
 # The admin panel's "Start stream" writes `stream_started_at`,
-# `stream_duration_hours` and `stream_ends_at` on the active period. This
-# workflow polls /api/daily-fysc/stream-status; when `shouldStream` is true it
-# starts sending video to YouTube and keeps going until `streamEndsAt` (or the
-# admin presses Stop), then stops.
+# `stream_duration_hours` and `stream_ends_at` on the active period.
+# This workflow polls /api/daily-fysc/stream-status; when `shouldStream` is
+# true it runs the Daily FYSC scene renderer (top 20 leaderboard, top 5 fastest
+# growing, top 5 recently added) and pushes it to YouTube over RTMP until
+# `streamEndsAt` (or the admin presses Stop).
 #
 # Required repository secrets / variables:
 #   DAILY_FYSC_API_URL        e.g. https://the-final-fysc-api.curtisyung1022.workers.dev
 #   DAILY_FYSC_STREAM_TOKEN   shared token the Worker checks (X-Daily-FYSC-Token)
-#   YOUTUBE_STREAM_KEY        YouTube ingest stream key (from YouTube Studio ->
-#                             Go Live -> Stream settings)
-#   DAILY_FYSC_STREAM_COMMAND optional custom launcher. If unset, the workflow
-#                             runs a built-in ffmpeg push to YouTube.
-#   DAILY_FYSC_STREAM_SOURCE  optional video/image path or URL for the built-in
-#                             ffmpeg (default: a plain black 1080p slate with
-#                             the Daily FYSC title). Can be a static file in
-#                             the repo, e.g. assets/daily-fysc-stream.mp4.
+#   YOUTUBE_STREAM_KEY        YouTube ingest stream key (YouTube Studio -> Go Live
+#                             -> Stream settings). Required for the built-in stream.
+#   DAILY_FYSC_STREAM_COMMAND optional custom launcher to use instead of the
+#                             built-in renderer.
 
 on:
   schedule:
@@ -64,97 +61,103 @@ jobs:
           echo "stream_duration_hours=$duration" >> "$GITHUB_OUTPUT"
           echo "shouldStream=$should streamEndsAt=$ends_at durationHours=$duration"
 
-      - name: Install ffmpeg
+      - name: Install ffmpeg and rsvg-convert
         if: steps.state.outputs.should_stream == 'true'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg
+          sudo apt-get install -y -qq ffmpeg librsvg2-bin fonts-dejavu-core
+          # Make sure the scene renderer can draw text with a real font.
+          fc-cache -f >/dev/null 2>&1 || true
 
-      - name: Start livestream
-        if: steps.state.outputs.should_stream == 'true'
-        env:
-          STREAM_KEY: ${{ secrets.YOUTUBE_STREAM_KEY }}
-          STREAM_COMMAND: ${{ vars.DAILY_FYSC_STREAM_COMMAND }}
-          STREAM_SOURCE: ${{ vars.DAILY_FYSC_STREAM_SOURCE }}
-          STREAM_ENDS_AT: ${{ steps.state.outputs.stream_ends_at }}
-        run: |
-          echo "shouldStream=true — starting Daily FYSC livestream for the admin-set duration."
-          if [ -n "$STREAM_COMMAND" ]; then
-            nohup bash -c "$STREAM_COMMAND" > stream.log 2>&1 &
-            echo $! > stream.pid
-            echo "Custom stream command started (pid $(cat stream.pid))."
-            exit 0
-          fi
-
-          if [ -z "$STREAM_KEY" ]; then
-            echo "::error::YOUTUBE_STREAM_KEY is not set — cannot push to YouTube. Add it as a repository secret."
-            echo "Started=false" >> "$GITHUB_OUTPUT"
-            exit 1
-          fi
-
-          # Built-in ffmpeg push to YouTube's RTMP ingest. Loops a video/image
-          # source (or a generated 1080p slate) with silent audio.
-          RTMP_URL="rtmp://a.rtmp.youtube.com/live2/${STREAM_KEY}"
-          DURATION=$(node -e "const fs=require('fs');const d=JSON.parse(fs.readFileSync('status.json','utf8'));console.log(Math.max(1, Math.ceil((new Date(d.streamEndsAt||Date.now()+3600000).getTime()-Date.now())/1000)))")
-          echo "Pushing ~${DURATION}s to YouTube ingest."
-          node -e '
-            const fs = require("fs");
-            const source = process.env.STREAM_SOURCE || "";
-            const duration = process.env.DURATION || "3600";
-            const isImage = /\.(png|jpg|jpeg)$/i.test(source);
-            let args;
-            if (source && fs.existsSync(source) && !isImage) {
-              // Existing video file: loop it for the stream duration.
-              args = ["-stream_loop", "-1", "-i", source, "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", duration, "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-b:v", "2500k", "-maxrate", "2500k", "-bufsize", "5000k", "-g", "50", "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-f", "flv", process.env.RTMP_URL];
-            } else if (source && fs.existsSync(source) && isImage) {
-              args = ["-loop", "1", "-i", source, "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", duration, "-vf", "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2", "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-b:v", "2500k", "-maxrate", "2500k", "-bufsize", "5000k", "-g", "50", "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-f", "flv", process.env.RTMP_URL];
-            } else {
-              // No source: generate a black 1080p slate with silent audio.
-              args = ["-re", "-f", "lavfi", "-i", "color=c=black:s=1920x1080:r=30", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", duration, "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-b:v", "2500k", "-maxrate", "2500k", "-bufsize", "5000k", "-g", "50", "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-f", "flv", process.env.RTMP_URL];
-            }
-            const { spawn } = require("child_process");
-            const p = spawn("ffmpeg", args, { stdio: "inherit" });
-            fs.writeFileSync("stream.pid", String(p.pid));
-            p.on("exit", (code) => process.exit(code ?? 0));
-          ' 2>&1 | tee stream.log &
-          echo $! > stream.pid
-          echo "Built-in ffmpeg stream started (pid $(cat stream.pid))."
-
-      - name: Keep streaming until the admin-set duration ends
+      # The stream runs in the FOREGROUND of this single step. GitHub Actions
+      # kills background processes when a step exits, so a separate "start"
+      # step with `nohup ... &` only lived seconds. Here we start the renderer
+      # as a child, poll the status in the same shell, and stop it at the end.
+      - name: Stream Daily FYSC to YouTube
         if: steps.state.outputs.should_stream == 'true'
         env:
           API_URL: ${{ vars.DAILY_FYSC_API_URL || 'https://the-final-fysc-api.curtisyung1022.workers.dev' }}
-          STREAM_TOKEN: ${{ secrets.DAILY_FYSC_STREAM_TOKEN }}
+          DAILY_FYSC_STREAM_TOKEN: ${{ secrets.DAILY_FYSC_STREAM_TOKEN }}
+          STREAM_KEY: ${{ secrets.YOUTUBE_STREAM_KEY }}
+          STREAM_COMMAND: ${{ vars.DAILY_FYSC_STREAM_COMMAND }}
           STREAM_ENDS_AT: ${{ steps.state.outputs.stream_ends_at }}
+          SCENE_SECONDS: ${{ vars.DAILY_FYSC_SCENE_SECONDS || '30' }}
         run: |
-          # Poll every minute until the Worker reports shouldStream=false
-          # (streamEndsAt passed, the admin pressed Stop, or the period ended).
-          # Also hard-stop at STREAM_ENDS_AT in case the Worker is unreachable.
-          while true; do
-            should=$(curl -fsS -H "X-Daily-FYSC-Token: $STREAM_TOKEN" \
-              "$API_URL/api/daily-fysc/stream-status" \
-              | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{console.log(Boolean(JSON.parse(s).shouldStream))}catch{console.log('false')}})")
-            echo "$(date -u +%FT%TZ) shouldStream=$should"
-            if [ "$should" != "true" ]; then
-              echo "Stream ended (duration elapsed or admin stopped it)."
-              break
+          echo "shouldStream=true — starting Daily FYSC livestream for the admin-set duration."
+
+          # How long to stream: remaining time until the admin-set streamEndsAt.
+          DURATION=$(node -e "const fs=require('fs');const d=JSON.parse(fs.readFileSync('status.json','utf8'));const ends=d.streamEndsAt?new Date(d.streamEndsAt).getTime():Date.now()+3600000;console.log(Math.max(30, Math.ceil((ends-Date.now())/1000)))")
+          echo "Admin-set stream duration: ~${DURATION}s (until $STREAM_ENDS_AT)."
+
+          if [ -n "$STREAM_COMMAND" ]; then
+            echo "Using DAILY_FYSC_STREAM_COMMAND."
+            bash -c "$STREAM_COMMAND" > stream.log 2>&1 &
+            STREAM_PID=$!
+          else
+            if [ -z "$STREAM_KEY" ]; then
+              echo "::error::YOUTUBE_STREAM_KEY is not set — cannot push to YouTube. Add it as a repository secret."
+              exit 1
             fi
+            export RTMP_URL="rtmp://a.rtmp.youtube.com/live2/${STREAM_KEY}"
+            export STREAM_DURATION="$DURATION"
+            export SCENE_SECONDS
+            export API_URL
+            export DAILY_FYSC_STREAM_TOKEN
+            node scripts/daily-fysc-stream.mjs > stream.log 2>&1 &
+            STREAM_PID=$!
+          fi
+          echo "Stream process started (pid ${STREAM_PID})."
+
+          cleanup() {
+            echo "Stopping stream process ${STREAM_PID}..."
+            kill "$STREAM_PID" 2>/dev/null || true
+            wait "$STREAM_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          # Keep the step alive while the stream should run. Check the Worker
+          # status AND the admin-set end time; keep the stream alive on a
+          # transient status fetch error.
+          started_at=$(date -u +%s)
+          while true; do
+            now=$(date -u +%s)
+
+            # If the stream process died, stop waiting (report it).
+            if ! kill -0 "$STREAM_PID" 2>/dev/null; then
+              echo "::error::Stream process exited early; last log lines:"
+              tail -n 40 stream.log || true
+              exit 1
+            fi
+
+            # Check the Worker status.
+            response=$(curl -fsS --max-time 10 -H "X-Daily-FYSC-Token: $DAILY_FYSC_STREAM_TOKEN" \
+              "$API_URL/api/daily-fysc/stream-status" 2>/dev/null || true)
+            if [ -n "$response" ]; then
+              should=$(printf '%s' "$response" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{console.log(Boolean(JSON.parse(s).shouldStream))}catch{console.log('unknown')}})")
+              echo "$(date -u +%FT%TZ) shouldStream=$should elapsed=$((now - started_at))s/${DURATION}s"
+              if [ "$should" = "false" ]; then
+                echo "Stream stopped by admin or the admin-set duration elapsed."
+                break
+              fi
+            else
+              echo "$(date -u +%FT%TZ) status fetch failed — keeping stream alive."
+            fi
+
+            # Hard stop at the admin-set end time even if the Worker is unreachable.
             if [ -n "$STREAM_ENDS_AT" ]; then
-              now=$(date -u +%s)
               ends=$(date -u -d "$STREAM_ENDS_AT" +%s 2>/dev/null || echo 0)
               if [ "$ends" -gt 0 ] && [ "$now" -ge "$ends" ]; then
                 echo "Reached admin-set streamEndsAt ($STREAM_ENDS_AT)."
                 break
               fi
             fi
+
+            # The renderer exits by itself when its DURATION is up.
+            if [ $((now - started_at)) -ge "$DURATION" ]; then
+              echo "Reached the admin-set duration (${DURATION}s)."
+              break
+            fi
+
             sleep 60
           done
-
-      - name: Stop livestream
-        if: always()
-        run: |
-          echo "Ensuring the livestream is not running."
-          if [ -f stream.pid ]; then
-            kill "$(cat stream.pid)" 2>/dev/null || true
-            rm -f stream.pid
-          fi
+          cleanup

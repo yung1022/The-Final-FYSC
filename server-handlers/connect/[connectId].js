@@ -193,16 +193,20 @@ module.exports = async function handler(req, res) {
             userId,
             discordUserId: userId,
             name: profile.name || legacyEntry.youtubeName || legacyEntry.name || userRecord?.name || userRecord?.username || null,
-            image: profile.image || legacyEntry.youtubeImage || legacyEntry.image || userRecord?.image || null,
+            // Discord identity keeps its own avatar; the YouTube avatar is stored
+            // separately in youtubeImage.
+            image: userRecord?.image || legacyEntry.image || profile.image || null,
           });
           await deleteFirebaseRecord(legacyChannelPath);
         } else {
-          // Fresh Discord connect: fill in the channel's @handle + avatar so the
+          // Fresh Discord connect: fill in the channel's @handle so the
           // leaderboard shows the real identity even before the first yt/post.
+          // Keep the Discord avatar as `image` — the YouTube avatar stays in
+          // `youtubeImage`.
           await writeFirebaseRecord(userPath, {
             ...updatedUserRecord,
             name: profile.name || userRecord?.youtubeName || userRecord?.name || userRecord?.username || null,
-            image: profile.image || userRecord?.youtubeImage || userRecord?.image || null,
+            image: userRecord?.image || profile.image || null,
             youtubeName: profile.name || userRecord?.youtubeName || null,
             youtubeImage: profile.image || userRecord?.youtubeImage || null,
             youtubeChannelId: channel,
@@ -364,14 +368,15 @@ module.exports = async function handler(req, res) {
           userId,
           discordUserId: userId,
           name: profile.name || legacyEntry.youtubeName || legacyEntry.name || userRecord?.name || userRecord?.username || null,
-          image: profile.image || legacyEntry.youtubeImage || legacyEntry.image || userRecord?.image || null,
+          // Discord identity keeps its own avatar; the YouTube avatar stays in youtubeImage.
+          image: userRecord?.image || legacyEntry.image || profile.image || null,
         });
         await deleteFirebaseRecord(legacyChannelPath);
       } else {
         await writeFirebaseRecord(userPath, {
           ...updatedUserRecord,
           name: profile.name || userRecord?.youtubeName || userRecord?.name || userRecord?.username || null,
-          image: profile.image || userRecord?.youtubeImage || userRecord?.image || null,
+          image: userRecord?.image || profile.image || null,
           youtubeName: profile.name || userRecord?.youtubeName || null,
           youtubeImage: profile.image || userRecord?.youtubeImage || null,
           youtubeChannelId: channel,

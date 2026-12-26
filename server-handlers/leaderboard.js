@@ -1127,6 +1127,10 @@ async function handler(req, res) {
         // as a new `name`/`username`, while the YouTube channel name stays in
         // `youtubeName` and must not mask it.
         const requestedName = body.name || body.displayName || body.username || null;
+        // Same rule for the avatar: a Discord user's avatar (sent as `image`)
+        // must win over the stored YouTube channel avatar. Only fall back to the
+        // YouTube image when the request carries no avatar at all.
+        const requestedImage = body.image || body.imageUrl || body.avatarUrl || null;
         const updatedEntry = {
           ...existing,
           ...entryData,
@@ -1137,9 +1141,9 @@ async function handler(req, res) {
           name: requestedName || (hasYouTubeChannel
             ? (body.youtubeName || existing?.youtubeName || existing?.name || entryData.name)
             : entryData.name),
-          image: hasYouTubeChannel
+          image: requestedImage || (hasYouTubeChannel
             ? (body.youtubeImage || existing?.youtubeImage || existing?.image || entryData.image)
-            : entryData.image,
+            : entryData.image),
           youtubeName: body.youtubeName ?? existing?.youtubeName,
           youtubeImage: body.youtubeImage ?? existing?.youtubeImage,
           tempsub: body.tempsub != null
