@@ -82,7 +82,9 @@ jobs:
           STREAM_KEY: ${{ secrets.YOUTUBE_STREAM_KEY }}
           STREAM_COMMAND: ${{ vars.DAILY_FYSC_STREAM_COMMAND }}
           STREAM_ENDS_AT: ${{ steps.state.outputs.stream_ends_at }}
-          SCENE_SECONDS: ${{ vars.DAILY_FYSC_SCENE_SECONDS || '30' }}
+          # The renderer re-fetches the leaderboard every REFRESH_SECONDS (15s).
+          REFRESH_SECONDS: ${{ vars.DAILY_FYSC_REFRESH_SECONDS || '15' }}
+          SCENE_SECONDS: ${{ vars.DAILY_FYSC_SCENE_SECONDS }}
         run: |
           echo "shouldStream=true — starting Daily FYSC livestream for the admin-set duration."
 
@@ -105,6 +107,7 @@ jobs:
             # Shorts live: 9:16 vertical frame (1080x1920).
             export OUTPUT_WIDTH="${OUTPUT_WIDTH:-1080}"
             export OUTPUT_HEIGHT="${OUTPUT_HEIGHT:-1920}"
+            export REFRESH_SECONDS
             export SCENE_SECONDS
             export API_URL
             export DAILY_FYSC_STREAM_TOKEN
