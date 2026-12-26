@@ -352,19 +352,20 @@ async function main() {
     sceneFiles.push(ok ? pngFile : svgFile);
   }
 
-  // Build a concat playlist covering the whole admin-set duration. The concat
-  // demuxer does NOT support `-stream_loop -1`, so instead we repeat the scene
-  // list enough times to fill DURATION (each scene lasts SCENE_SECONDS).
-  // ffmpeg stops at `-t DURATION`, so a little overshoot is fine.
+  // ---------------------------------------------------------------------
+  // Step 1: pre-render ONE loop cycle to an MP4 (video + silent audio).
+  // ---------------------------------------------------------------------
+  // Streaming the image concat directly to RTMP with `-re` does not work
+  // reliably: `-re` only paces the first input, so the infinite `anullsrc`
+  // audio races ahead, fills the muxer queue ("100 buffers queued") and the
+  // RTMP socket breaks (Broken pipe). Rendering a real MP4 first gives proper
+  // timestamps and a single paced input we can loop with `-stream_loop -1`.
   const cycleSeconds = sceneFiles.length * SCENE_SECONDS;
-  const cycles = Math.max(1, Math.ceil(DURATION / cycleSeconds) + 1);
   const concatEntries = [];
-  for (let cycle = 0; cycle < cycles; cycle += 1) {
-    for (const file of sceneFiles) {
-      concatEntries.push(
-        `file '${file.replace(/'/g, "'\\''")}'\nduration ${SCENE_SECONDS}`,
-      );
-    }
+  for (const file of sceneFiles) {
+    concatEntries.push(
+      `file '${file.replace(/'/g, "'\\''")}'\nduration ${SCENE_SECONDS}`,
+    );
   }
   // ffmpeg needs the final image listed once more without a duration to end
   // the last frame correctly.
@@ -373,16 +374,10 @@ async function main() {
   );
   const concatFile = path.join(tmpDir, "scenes.txt");
   fs.writeFileSync(concatFile, concatEntries.join('\n') + '\n');
-  console.log(
-    `daily-fysc-stream: ${sceneFiles.length} scenes × ${SCENE_SECONDS}s, ${cycles} cycles for ${DURATION}s`,
-  );
 
-  const args = [
+  const loopFile = path.join(tmpDir, "loop.mp4");
+  const renderArgs = [
     "-y",
-    // Real-time pacing is REQUIRED for RTMP: without -re ffmpeg encodes the
-    // whole duration as fast as it can and floods the socket ("100 buffers
-    // queued"), then the connection drops ~30s in.
-    "-re",
     "-f",
     "concat",
     "-safe",
@@ -394,11 +389,73 @@ async function main() {
     "-i",
     "anullsrc=r=44100:cl=stereo",
     "-t",
-    String(DURATION),
-    // yuv420p is required for YouTube (H.264 High profile). The raw PNG is
-    // rgb24, so convert explicitly or YouTube rejects the stream.
+    String(cycleSeconds),
     "-vf",
     `fps=${FPS},scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=decrease,pad=${WIDTH}:${HEIGHT}:(ow-iw)/2:(oh-ih)/2,format=yuv420p`,
+    "-c:v",
+    "libx264",
+    "-preset",
+    "veryfast",
+    "-tune",
+    "stillimage",
+    "-profile:v",
+    "high",
+    "-pix_fmt",
+    "yuv420p",
+    "-b:v",
+    "2500k",
+    "-maxrate",
+    "2500k",
+    "-bufsize",
+    "5000k",
+    "-g",
+    String(FPS * 2),
+    "-c:a",
+    "aac",
+    "-b:a",
+    "128k",
+    "-ar",
+    "44100",
+    "-shortest",
+    "-movflags",
+    "+faststart",
+    loopFile,
+  ];
+  console.log(
+    `daily-fysc-stream: rendering ${sceneFiles.length} scenes × ${SCENE_SECONDS}s (${cycleSeconds}s loop) ...`,
+  );
+  await runSync("ffmpeg", renderArgs);
+
+  // ---------------------------------------------------------------------
+  // Step 2: stream the looped MP4 to YouTube RTMP for the admin-set duration.
+  // ---------------------------------------------------------------------
+  // Recompute the streaming duration right before streaming so render lag
+  // does not shorten the stream: stream until the admin-set streamEndsAt.
+  let effectiveDuration = DURATION;
+  if (process.env.STREAM_ENDS_AT) {
+    const endsAt = new Date(process.env.STREAM_ENDS_AT).getTime();
+    if (Number.isFinite(endsAt)) {
+      effectiveDuration = Math.max(30, Math.ceil((endsAt - Date.now()) / 1000));
+      console.log(`daily-fysc-stream: recomputed duration -> ${effectiveDuration}s (streamEndsAt ${process.env.STREAM_ENDS_AT})`);
+    }
+  }
+
+  // Re-encode (not `-c copy`) when looping: looping a copied stream makes the
+  // timestamps jump backwards at the loop boundary, which RTMP/YouTube
+  // rejects. Libx264 with -tune zerolatency keeps continuous timestamps.
+  const args = [
+    "-y",
+    // Real-time pacing on the single MP4 input (video + audio together).
+    "-re",
+    // Loop the pre-rendered MP4 until `-t DURATION` stops the output.
+    "-stream_loop",
+    "-1",
+    "-fflags",
+    "+genpts",
+    "-i",
+    loopFile,
+    "-t",
+    String(effectiveDuration),
     "-c:v",
     "libx264",
     "-preset",
@@ -429,7 +486,7 @@ async function main() {
   ];
 
   console.log(
-    `daily-fysc-stream: starting ${DURATION}s across ${scenes.length} scenes -> ${RTMP_URL.replace(/live2\/.*/, "live2/<key>")}`,
+    `daily-fysc-stream: streaming ${effectiveDuration}s to YouTube -> ${RTMP_URL.replace(/live2\/.*/, "live2/<key>")}`,
   );
   const ffmpeg = spawn("ffmpeg", args, { stdio: ["ignore", "pipe", "pipe"] });
   fs.writeFileSync("stream.pid", String(ffmpeg.pid));

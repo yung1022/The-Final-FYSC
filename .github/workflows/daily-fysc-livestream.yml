@@ -101,6 +101,7 @@ jobs:
             fi
             export RTMP_URL="rtmp://a.rtmp.youtube.com/live2/${STREAM_KEY}"
             export STREAM_DURATION="$DURATION"
+            export STREAM_ENDS_AT
             # Shorts live: 9:16 vertical frame (1080x1920).
             export OUTPUT_WIDTH="${OUTPUT_WIDTH:-1080}"
             export OUTPUT_HEIGHT="${OUTPUT_HEIGHT:-1920}"
