@@ -1,13 +1,14 @@
 name: Daily FYSC Livestream
 
-# Hosts the Daily FYSC livestream on YouTube for the duration the admin set.
+# Hosts the Daily FYSC livestream on YouTube as a **Shorts live** (9:16
+# vertical, 1080x1920) for the duration the admin set.
 #
 # The admin panel's "Start stream" writes `stream_started_at`,
 # `stream_duration_hours` and `stream_ends_at` on the active period.
 # This workflow polls /api/daily-fysc/stream-status; when `shouldStream` is
 # true it runs the Daily FYSC scene renderer (top 20 leaderboard, top 5 fastest
-# growing, top 5 recently added) and pushes it to YouTube over RTMP until
-# `streamEndsAt` (or the admin presses Stop).
+# growing, top 5 recently added) and pushes it to YouTube over RTMP as a
+# Short, until `streamEndsAt` (or the admin presses Stop).
 #
 # Required repository secrets / variables:
 #   DAILY_FYSC_API_URL        e.g. https://the-final-fysc-api.curtisyung1022.workers.dev
@@ -100,6 +101,9 @@ jobs:
             fi
             export RTMP_URL="rtmp://a.rtmp.youtube.com/live2/${STREAM_KEY}"
             export STREAM_DURATION="$DURATION"
+            # Shorts live: 9:16 vertical frame (1080x1920).
+            export OUTPUT_WIDTH="${OUTPUT_WIDTH:-1080}"
+            export OUTPUT_HEIGHT="${OUTPUT_HEIGHT:-1920}"
             export SCENE_SECONDS
             export API_URL
             export DAILY_FYSC_STREAM_TOKEN
@@ -122,8 +126,20 @@ jobs:
           while true; do
             now=$(date -u +%s)
 
-            # If the stream process died, stop waiting (report it).
+            # If the stream process died, decide whether that is expected (the
+            # admin-set duration elapsed) or an error.
             if ! kill -0 "$STREAM_PID" 2>/dev/null; then
+              if [ -n "$STREAM_ENDS_AT" ]; then
+                ends=$(date -u -d "$STREAM_ENDS_AT" +%s 2>/dev/null || echo 0)
+                if [ "$ends" -gt 0 ] && [ "$now" -ge "$ends" ]; then
+                  echo "Stream finished at the admin-set streamEndsAt ($STREAM_ENDS_AT)."
+                  break
+                fi
+              fi
+              if [ $((now - started_at)) -ge "$DURATION" ]; then
+                echo "Stream finished at the admin-set duration (${DURATION}s)."
+                break
+              fi
               echo "::error::Stream process exited early; last log lines:"
               tail -n 40 stream.log || true
               exit 1
@@ -158,6 +174,6 @@ jobs:
               break
             fi
 
-            sleep 60
+            sleep 15
           done
           cleanup

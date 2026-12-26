@@ -25,8 +25,10 @@ import path from "node:path";
 import os from "node:os";
 import { spawn } from "node:child_process";
 
-const WIDTH = Number(process.env.OUTPUT_WIDTH || 1920);
-const HEIGHT = Number(process.env.OUTPUT_HEIGHT || 1080);
+// YouTube Shorts use a 9:16 vertical frame. Default to 1080x1920 so the
+// stream plays as a Short (Shorts live).
+const WIDTH = Number(process.env.OUTPUT_WIDTH || 1080);
+const HEIGHT = Number(process.env.OUTPUT_HEIGHT || 1920);
 const FPS = Number(process.env.FPS || 30);
 const SCENE_SECONDS = Number(process.env.SCENE_SECONDS || 30);
 const DURATION = Number(process.env.STREAM_DURATION || 3600);
@@ -79,6 +81,9 @@ function fmtTime(iso) {
 // A tiny in-memory SVG "font renderer" isn't needed: we build the SVG scene
 // markup and let ffmpeg/rsvg rasterize it. Each scene is a complete SVG.
 function frameShell(title, subtitle, body, accent = COLORS.cyan, footer = "") {
+  // Vertical 9:16 layout (YouTube Shorts). Safe margins keep the top ~120px and
+  // bottom ~180px clear of the Shorts UI overlay.
+  const padX = 48;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}">
   <defs>
@@ -93,12 +98,13 @@ function frameShell(title, subtitle, body, accent = COLORS.cyan, footer = "") {
     </linearGradient>
   </defs>
   <rect width="${WIDTH}" height="${HEIGHT}" fill="url(#bg)"/>
-  <rect x="24" y="24" width="${WIDTH - 48}" height="${HEIGHT - 48}" rx="18" fill="none" stroke="${COLORS.line}" stroke-width="2"/>
-  <rect x="24" y="24" width="12" height="${HEIGHT - 48}" fill="url(#accent)"/>
-  <text x="72" y="96" font-family="Manrope, Inter, Arial, sans-serif" font-size="46" font-weight="800" fill="${COLORS.ink}">${esc(title)}</text>
-  <text x="72" y="134" font-family="Manrope, Inter, Arial, sans-serif" font-size="20" fill="${COLORS.muted}">${esc(subtitle)}</text>
+  <rect x="18" y="18" width="${WIDTH - 36}" height="${HEIGHT - 36}" rx="26" fill="none" stroke="${COLORS.line}" stroke-width="3"/>
+  <rect x="18" y="18" width="14" height="${HEIGHT - 36}" fill="url(#accent)"/>
+  <text x="${padX}" y="186" font-family="Manrope, Inter, Arial, sans-serif" font-size="60" font-weight="800" fill="${COLORS.ink}">${esc(title)}</text>
+  <text x="${padX}" y="232" font-family="Manrope, Inter, Arial, sans-serif" font-size="26" fill="${COLORS.muted}">${esc(subtitle)}</text>
+  <rect x="${padX}" y="256" width="${WIDTH - padX * 2}" height="3" fill="${COLORS.line}"/>
   ${body}
-  <text x="72" y="${HEIGHT - 40}" font-family="Manrope, Inter, Arial, sans-serif" font-size="16" fill="${COLORS.muted}">${esc(footer)}</text>
+  <text x="${padX}" y="${HEIGHT - 132}" font-family="Manrope, Inter, Arial, sans-serif" font-size="20" fill="${COLORS.muted}">${esc(footer)}</text>
 </svg>`;
 }
 
@@ -169,27 +175,27 @@ function hash(str) {
 // Scenes
 // ---------------------------------------------------------------------------
 function leaderboardScene(period, entries, footer) {
+  // Vertical Shorts layout: 20 stacked rows sized to fit 1920px height.
   const top = entries.slice(0, 20);
-  const rowH = 40;
-  const startY = 176;
-  const leftX = 72;
+  const rowH = 72;
+  const startY = 292;
+  const leftX = 48;
   const rows = top
     .map((entry, index) => {
       const y = startY + index * rowH;
       const rank = index + 1;
       const name = esc(entry.name || entry.channelId || "Unknown");
       return `<g>
-      <rect x="${leftX}" y="${y}" width="${WIDTH - 144}" height="${rowH - 6}" rx="8" fill="${rank <= 3 ? "rgba(101,219,255,0.10)" : "rgba(255,255,255,0.03)"}"/>
-      <text x="${leftX + 22}" y="${y + 25}" font-family="Manrope, Arial, sans-serif" font-size="20" font-weight="800" fill="${rank === 1 ? COLORS.gold : rank <= 3 ? COLORS.cyan : COLORS.muted}">#${rank}</text>
-      ${avatar(leftX + 70, y + 3, 28, entry.image, entry.name)}
-      <text x="${leftX + 112}" y="${y + 26}" font-family="Manrope, Arial, sans-serif" font-size="20" font-weight="700" fill="${COLORS.ink}">${name}</text>
-      <text x="${WIDTH - 160}" y="${y + 26}" text-anchor="end" font-family="Manrope, Arial, sans-serif" font-size="20" font-weight="800" fill="${COLORS.green}">${fmt(entry.subscribers)}</text>
-      <text x="${WIDTH - 140}" y="${y + 26}" font-family="Manrope, Arial, sans-serif" font-size="12" fill="${COLORS.muted}">SUBS</text>
+      <rect x="${leftX}" y="${y}" width="${WIDTH - 144}" height="${rowH - 10}" rx="14" fill="${rank <= 3 ? "rgba(101,219,255,0.10)" : "rgba(255,255,255,0.03)"}"/>
+      <text x="${leftX + 22}" y="${y + 44}" font-family="Manrope, Arial, sans-serif" font-size="34" font-weight="800" fill="${rank === 1 ? COLORS.gold : rank <= 3 ? COLORS.cyan : COLORS.muted}">#${rank}</text>
+      ${avatar(leftX + 96, y + 8, 44, entry.image, entry.name)}
+      <text x="${leftX + 156}" y="${y + 46}" font-family="Manrope, Arial, sans-serif" font-size="30" font-weight="700" fill="${COLORS.ink}">${name.slice(0, 22)}</text>
+      <text x="${WIDTH - leftX - 20}" y="${y + 46}" text-anchor="end" font-family="Manrope, Arial, sans-serif" font-size="30" font-weight="800" fill="${COLORS.green}">${fmt(entry.subscribers)}</text>
     </g>`;
     })
     .join("\n");
 
-  const body = `<text x="${leftX}" y="${startY - 22}" font-family="Manrope, Arial, sans-serif" font-size="16" font-weight="700" fill="${COLORS.muted}" letter-spacing="3">TOP 20 LEADERBOARD</text>\n${rows}`;
+  const body = `<text x="${leftX}" y="${startY - 22}" font-family="Manrope, Arial, sans-serif" font-size="22" font-weight="700" fill="${COLORS.muted}" letter-spacing="4">TOP 20 LEADERBOARD</text>\n${rows}`;
   return frameShell(
     period?.name || "Daily FYSC",
     `${period?.status || "active"} · ${entries.length} channels`,
@@ -200,30 +206,32 @@ function leaderboardScene(period, entries, footer) {
 }
 
 function fastestScene(period, entries, footer) {
+  // Vertical Shorts layout: five large cards stacked down the frame.
   const fastest = [...entries]
     .filter((entry) => Number(entry.ytgrowth ?? 0) > 0)
     .sort((a, b) => Number(b.ytgrowth ?? 0) - Number(a.ytgrowth ?? 0))
     .slice(0, 5);
-  const cardW = (WIDTH - 144 - 4 * 24) / 5;
-  const cardY = 250;
+  const startY = 290;
+  const cardH = 262;
+  const gap = 18;
   const cards = fastest
     .map((entry, index) => {
-      const x = 72 + index * (cardW + 24);
+      const y = startY + index * (cardH + gap);
       const name = esc(entry.name || entry.channelId || "Unknown");
       return `<g>
-      <rect x="${x}" y="${cardY}" width="${cardW}" height="430" rx="18" fill="${COLORS.panel}" stroke="${index === 0 ? COLORS.gold : COLORS.line}" stroke-width="3"/>
-      <text x="${x + cardW / 2}" y="${cardY + 54}" text-anchor="middle" font-family="Manrope, Arial, sans-serif" font-size="34" font-weight="800" fill="${index === 0 ? COLORS.gold : COLORS.cyan}">#${index + 1}</text>
-      ${avatar(x + cardW / 2 - 52, cardY + 86, 104, entry.image, entry.name)}
-      <text x="${x + cardW / 2}" y="${cardY + 244}" text-anchor="middle" font-family="Manrope, Arial, sans-serif" font-size="18" font-weight="700" fill="${COLORS.ink}">${name.slice(0, 18)}</text>
-      <text x="${x + cardW / 2}" y="${cardY + 316}" text-anchor="middle" font-family="Manrope, Arial, sans-serif" font-size="34" font-weight="800" fill="${COLORS.green}">+${fmt(entry.ytgrowth)}</text>
-      <text x="${x + cardW / 2}" y="${cardY + 348}" text-anchor="middle" font-family="Manrope, Arial, sans-serif" font-size="14" fill="${COLORS.muted}" letter-spacing="2">GROWTH</text>
-      <text x="${x + cardW / 2}" y="${cardY + 396}" text-anchor="middle" font-family="Manrope, Arial, sans-serif" font-size="14" fill="${COLORS.muted}">${fmt(entry.subscribers)} subs</text>
+      <rect x="48" y="${y}" width="${WIDTH - 96}" height="${cardH}" rx="22" fill="${COLORS.panel}" stroke="${index === 0 ? COLORS.gold : COLORS.line}" stroke-width="4"/>
+      <text x="88" y="${y + 62}" font-family="Manrope, Arial, sans-serif" font-size="44" font-weight="800" fill="${index === 0 ? COLORS.gold : COLORS.cyan}">#${index + 1}</text>
+      ${avatar(160, y + 34, 112, entry.image, entry.name)}
+      <text x="300" y="${y + 82}" font-family="Manrope, Arial, sans-serif" font-size="34" font-weight="700" fill="${COLORS.ink}">${name.slice(0, 20)}</text>
+      <text x="300" y="${y + 126}" font-family="Manrope, Arial, sans-serif" font-size="22" fill="${COLORS.muted}">${fmt(entry.subscribers)} subs</text>
+      <text x="${WIDTH - 88}" y="${y + 196}" text-anchor="end" font-family="Manrope, Arial, sans-serif" font-size="56" font-weight="800" fill="${COLORS.green}">+${fmt(entry.ytgrowth)}</text>
+      <text x="${WIDTH - 88}" y="${y + 232}" text-anchor="end" font-family="Manrope, Arial, sans-serif" font-size="18" fill="${COLORS.muted}" letter-spacing="3">GROWTH</text>
     </g>`;
     })
     .join("\n");
   const empty = fastest.length
     ? ""
-    : `<text x="${WIDTH / 2}" y="420" text-anchor="middle" font-family="Manrope, Arial, sans-serif" font-size="30" fill="${COLORS.muted}">No growth recorded yet</text>`;
+    : `<text x="${WIDTH / 2}" y="620" text-anchor="middle" font-family="Manrope, Arial, sans-serif" font-size="38" fill="${COLORS.muted}">No growth recorded yet</text>`;
   return frameShell(
     "Fastest Growing",
     "Top 5 by YouTube growth",
@@ -234,6 +242,7 @@ function fastestScene(period, entries, footer) {
 }
 
 function recentScene(period, entries, footer) {
+  // Vertical Shorts layout: five newest channels stacked down the frame.
   const recent = [...entries]
     .filter((entry) => entry.lastPostAt || entry.updatedAt)
     .sort(
@@ -242,24 +251,24 @@ function recentScene(period, entries, footer) {
         new Date(a.lastPostAt || a.updatedAt).getTime(),
     )
     .slice(0, 5);
-  const rowH = 84;
-  const startY = 200;
+  const rowH = 262;
+  const startY = 290;
   const rows = recent
     .map((entry, index) => {
       const y = startY + index * rowH;
       const name = esc(entry.name || entry.channelId || "Unknown");
       return `<g>
-      <rect x="72" y="${y}" width="${WIDTH - 144}" height="${rowH - 12}" rx="12" fill="${COLORS.panel}" stroke="${COLORS.line}" stroke-width="2"/>
-      <text x="104" y="${y + 46}" font-family="Manrope, Arial, sans-serif" font-size="26" font-weight="800" fill="${COLORS.cyan}">#${index + 1}</text>
-      ${avatar(148, y + 12, 48, entry.image, entry.name)}
-      <text x="214" y="${y + 46}" font-family="Manrope, Arial, sans-serif" font-size="24" font-weight="700" fill="${COLORS.ink}">${name}</text>
-      <text x="${WIDTH - 100}" y="${y + 46}" text-anchor="end" font-family="Manrope, Arial, sans-serif" font-size="18" fill="${COLORS.muted}">added ${fmtTime(entry.lastPostAt || entry.updatedAt)}</text>
+      <rect x="48" y="${y}" width="${WIDTH - 96}" height="${rowH - 18}" rx="20" fill="${COLORS.panel}" stroke="${COLORS.line}" stroke-width="3"/>
+      <text x="88" y="${y + 72}" font-family="Manrope, Arial, sans-serif" font-size="44" font-weight="800" fill="${COLORS.cyan}">#${index + 1}</text>
+      ${avatar(160, y + 42, 112, entry.image, entry.name)}
+      <text x="300" y="${y + 92}" font-family="Manrope, Arial, sans-serif" font-size="34" font-weight="700" fill="${COLORS.ink}">${name.slice(0, 20)}</text>
+      <text x="300" y="${y + 146}" font-family="Manrope, Arial, sans-serif" font-size="22" fill="${COLORS.muted}">added ${fmtTime(entry.lastPostAt || entry.updatedAt)}</text>
     </g>`;
     })
     .join("\n");
   const empty = recent.length
     ? ""
-    : `<text x="${WIDTH / 2}" y="420" text-anchor="middle" font-family="Manrope, Arial, sans-serif" font-size="30" fill="${COLORS.muted}">No recently added channels yet</text>`;
+    : `<text x="${WIDTH / 2}" y="620" text-anchor="middle" font-family="Manrope, Arial, sans-serif" font-size="38" fill="${COLORS.muted}">No recently added channels yet</text>`;
   return frameShell(
     "Recently Added",
     "Top 5 newest channels",
@@ -359,6 +368,13 @@ async function main() {
 
   const args = [
     "-y",
+    // Real-time pacing is REQUIRED for RTMP: without -re ffmpeg encodes the
+    // whole duration as fast as it can and floods the socket ("100 buffers
+    // queued"), then the connection drops ~30s in.
+    "-re",
+    // Loop the scene playlist until the admin-set duration ends.
+    "-stream_loop",
+    "-1",
     "-f",
     "concat",
     "-safe",
@@ -371,14 +387,20 @@ async function main() {
     "anullsrc=r=44100:cl=stereo",
     "-t",
     String(DURATION),
+    // yuv420p is required for YouTube (H.264 High profile). The raw PNG is
+    // rgb24, so convert explicitly or YouTube rejects the stream.
     "-vf",
-    `fps=${FPS},scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=decrease,pad=${WIDTH}:${HEIGHT}:(ow-iw)/2:(oh-ih)/2`,
+    `fps=${FPS},scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=decrease,pad=${WIDTH}:${HEIGHT}:(ow-iw)/2:(oh-ih)/2,format=yuv420p`,
     "-c:v",
     "libx264",
     "-preset",
     "veryfast",
     "-tune",
     "zerolatency",
+    "-profile:v",
+    "high",
+    "-pix_fmt",
+    "yuv420p",
     "-b:v",
     "2500k",
     "-maxrate",
