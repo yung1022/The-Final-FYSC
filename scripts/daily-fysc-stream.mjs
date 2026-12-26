@@ -97,7 +97,7 @@ const SAFE_WIDTH = SAFE_RIGHT - SAFE_LEFT;
 function frameShell(title, subtitle, body, accent = COLORS.cyan, footer = "") {
   const padX = SAFE_LEFT;
   return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${WIDTH}" height="${HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="${COLORS.bg0}"/>
@@ -171,7 +171,7 @@ function avatar(x, y, size, url, label) {
   const href = `file://${localFile}`;
   return `<defs><clipPath id="${id}"><circle cx="${x + size / 2}" cy="${y + size / 2}" r="${size / 2}"/></clipPath></defs>
     <circle cx="${x + size / 2}" cy="${y + size / 2}" r="${size / 2}" fill="#16304a" stroke="${COLORS.cyan}" stroke-width="3"/>
-    <image href="${esc(href)}" xlink:href="${esc(href)}" x="${x}" y="${y}" width="${size}" height="${size}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})"/>`;
+    <image href="${esc(href)}" x="${x}" y="${y}" width="${size}" height="${size}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})"/>`;
 }
 
 function hash(str) {
