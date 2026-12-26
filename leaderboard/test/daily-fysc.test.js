@@ -508,6 +508,34 @@ test("stream start/stop is reflected in stream-status and protected by token", a
   assert.equal(stopped.body.shouldStream, false);
 });
 
+test("stream data endpoint returns a channel that was just added", async () => {
+  const env = createD1Env({ DAILY_FYSC_STREAM_TOKEN: "stream-token" });
+  const period = await store.createPeriod(env, {
+    name: "StreamData",
+    durationHours: 24,
+  });
+  await store.activatePeriod(env, period.id);
+
+  const added = await callHandler(dailyFysc, {
+    method: "POST",
+    url: "/api/daily-fysc/add",
+    body: { channelId: "UC_ADDED", name: "Added Channel", subscribers: 1234 },
+    env,
+  });
+  assert.equal(added.statusCode, 200);
+
+  const stream = await callHandler(dailyFysc, {
+    method: "GET",
+    url: "/api/daily-fysc/stream?token=stream-token",
+    env,
+  });
+  assert.equal(stream.statusCode, 200);
+  assert.equal(stream.body.period.id, period.id);
+  const entry = stream.body.entries.find((item) => item.channelId === "UC_ADDED");
+  assert.ok(entry, "added channel should appear in stream data");
+  assert.equal(entry.name, "Added Channel");
+});
+
 test("stream lasts the admin-set duration and stops automatically when it elapses", async () => {
   const env = createD1Env();
   const period = await store.createPeriod(env, { name: "Timed", durationHours: 24 });

@@ -324,15 +324,10 @@ async function rasterize(svgFile, pngFile) {
   }
 }
 
-async function main() {
-  const data = await loadPeriodData();
+async function renderLoop(data, tmpDir, cycle) {
   const period = data.period;
   const entries = Array.isArray(data.entries) ? data.entries : [];
-  if (!period) fail('No active Daily FYSC period');
-
   await prefetchAvatars(entries);
-
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'daily-fysc-stream-'));
   const footer = `Daily FYSC · ${period.name || period.id} · top 20 only`;
   const scenes = [
     { id: 'leaderboard', svg: leaderboardScene(period, entries, footer) },
@@ -346,20 +341,12 @@ async function main() {
   const sceneFiles = [];
   for (let index = 0; index < scenes.length; index += 1) {
     const scene = scenes[index];
-    const svgFile = writeScene(tmpDir, `${index}-${scene.id}`, scene.svg);
-    const pngFile = path.join(tmpDir, `${index}-${scene.id}.png`);
+    const svgFile = writeScene(tmpDir, `c${cycle}-${index}-${scene.id}`, scene.svg);
+    const pngFile = path.join(tmpDir, `c${cycle}-${index}-${scene.id}.png`);
     const ok = await rasterize(svgFile, pngFile);
     sceneFiles.push(ok ? pngFile : svgFile);
   }
 
-  // ---------------------------------------------------------------------
-  // Step 1: pre-render ONE loop cycle to an MP4 (video + silent audio).
-  // ---------------------------------------------------------------------
-  // Streaming the image concat directly to RTMP with `-re` does not work
-  // reliably: `-re` only paces the first input, so the infinite `anullsrc`
-  // audio races ahead, fills the muxer queue ("100 buffers queued") and the
-  // RTMP socket breaks (Broken pipe). Rendering a real MP4 first gives proper
-  // timestamps and a single paced input we can loop with `-stream_loop -1`.
   const cycleSeconds = sceneFiles.length * SCENE_SECONDS;
   const concatEntries = [];
   for (const file of sceneFiles) {
@@ -367,15 +354,17 @@ async function main() {
       `file '${file.replace(/'/g, "'\\''")}'\nduration ${SCENE_SECONDS}`,
     );
   }
-  // ffmpeg needs the final image listed once more without a duration to end
-  // the last frame correctly.
   concatEntries.push(
     `file '${sceneFiles[sceneFiles.length - 1].replace(/'/g, "'\\''")}'`,
   );
-  const concatFile = path.join(tmpDir, "scenes.txt");
+  const concatFile = path.join(tmpDir, `scenes-${cycle}.txt`);
   fs.writeFileSync(concatFile, concatEntries.join('\n') + '\n');
 
-  const loopFile = path.join(tmpDir, "loop.mp4");
+  const loopFile = path.join(tmpDir, `loop-${cycle}.mp4`);
+  return { loopFile, concatFile, cycleSeconds, sceneCount: sceneFiles.length };
+}
+
+async function renderLoopMp4(loopFile, concatFile, cycleSeconds, cycle) {
   const renderArgs = [
     "-y",
     "-f",
@@ -421,99 +410,151 @@ async function main() {
     "+faststart",
     loopFile,
   ];
-  console.log(
-    `daily-fysc-stream: rendering ${sceneFiles.length} scenes × ${SCENE_SECONDS}s (${cycleSeconds}s loop) ...`,
-  );
+  console.log(`daily-fysc-stream: rendering cycle ${cycle} (${cycleSeconds}s loop) ...`);
   await runSync("ffmpeg", renderArgs);
+}
 
-  // ---------------------------------------------------------------------
-  // Step 2: stream the looped MP4 to YouTube RTMP for the admin-set duration.
-  // ---------------------------------------------------------------------
-  // Recompute the streaming duration right before streaming so render lag
-  // does not shorten the stream: stream until the admin-set streamEndsAt.
+function computeEffectiveDuration() {
   let effectiveDuration = DURATION;
   if (process.env.STREAM_ENDS_AT) {
     const endsAt = new Date(process.env.STREAM_ENDS_AT).getTime();
     if (Number.isFinite(endsAt)) {
       effectiveDuration = Math.max(30, Math.ceil((endsAt - Date.now()) / 1000));
-      console.log(`daily-fysc-stream: recomputed duration -> ${effectiveDuration}s (streamEndsAt ${process.env.STREAM_ENDS_AT})`);
     }
   }
+  return effectiveDuration;
+}
 
-  // Re-encode (not `-c copy`) when looping: looping a copied stream makes the
-  // timestamps jump backwards at the loop boundary, which RTMP/YouTube
-  // rejects. Libx264 with -tune zerolatency keeps continuous timestamps.
-  const args = [
-    "-y",
-    // Real-time pacing on the single MP4 input (video + audio together).
-    "-re",
-    // Loop the pre-rendered MP4 until `-t DURATION` stops the output.
-    "-stream_loop",
-    "-1",
-    "-fflags",
-    "+genpts",
-    "-i",
-    loopFile,
-    "-t",
-    String(effectiveDuration),
-    "-c:v",
-    "libx264",
-    "-preset",
-    "veryfast",
-    "-tune",
-    "zerolatency",
-    "-profile:v",
-    "high",
-    "-pix_fmt",
-    "yuv420p",
-    "-b:v",
-    "2500k",
-    "-maxrate",
-    "2500k",
-    "-bufsize",
-    "5000k",
-    "-g",
-    String(FPS * 2),
-    "-c:a",
-    "aac",
-    "-b:a",
-    "128k",
-    "-ar",
-    "44100",
-    "-f",
-    "flv",
-    RTMP_URL,
-  ];
+async function main() {
+  const data = await loadPeriodData();
+  if (!data.period) fail('No active Daily FYSC period');
 
-  console.log(
-    `daily-fysc-stream: streaming ${effectiveDuration}s to YouTube -> ${RTMP_URL.replace(/live2\/.*/, "live2/<key>")}`,
-  );
-  const ffmpeg = spawn("ffmpeg", args, { stdio: ["ignore", "pipe", "pipe"] });
-  fs.writeFileSync("stream.pid", String(ffmpeg.pid));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'daily-fysc-stream-'));
+  let currentFfmpeg = null;
+  let stopping = false;
 
-  ffmpeg.stdout.on("data", (chunk) => process.stdout.write(chunk));
-  ffmpeg.stderr.on("data", (chunk) => process.stderr.write(chunk));
-
-  const finish = (code) => {
-    try {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    } catch (_) {}
-    process.exit(code ?? 0);
+  const shutdown = (code = 0) => {
+    stopping = true;
+    try { currentFfmpeg?.kill("SIGTERM"); } catch (_) {}
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) {}
+    process.exit(code);
   };
-  ffmpeg.on("error", (error) => {
-    console.error("daily-fysc-stream: failed to start ffmpeg", error);
-    finish(1);
-  });
-  ffmpeg.on("exit", (code) => finish(code));
-
-  // Stop cleanly if the workflow kills us.
   for (const signal of ["SIGTERM", "SIGINT"]) {
-    process.on(signal, () => {
-      try {
-        ffmpeg.kill("SIGTERM");
-      } catch (_) {}
-    });
+    process.on(signal, () => shutdown(0));
   }
+
+  let cycle = 0;
+  // Pre-render the first cycle.
+  let current = { data, loopFile: null, cycleSeconds: 0 };
+  {
+    const rendered = await renderLoop(data, tmpDir, 0);
+    await renderLoopMp4(rendered.loopFile, rendered.concatFile, rendered.cycleSeconds, 0);
+    current = { data, loopFile: rendered.loopFile, cycleSeconds: rendered.cycleSeconds };
+  }
+
+  while (!stopping) {
+    if (computeEffectiveDuration() <= 0) break;
+
+    // Start streaming this cycle; while it runs, pre-render the NEXT cycle
+    // (fresh data) so the reconnect gap is minimal.
+    const streamSeconds = Math.min(current.cycleSeconds, computeEffectiveDuration());
+    if (streamSeconds <= 0) break;
+
+    const args = [
+      "-y",
+      "-re",
+      "-fflags",
+      "+genpts",
+      "-i",
+      current.loopFile,
+      "-t",
+      String(streamSeconds),
+      "-c:v",
+      "libx264",
+      "-preset",
+      "veryfast",
+      "-tune",
+      "zerolatency",
+      "-profile:v",
+      "high",
+      "-pix_fmt",
+      "yuv420p",
+      "-b:v",
+      "2500k",
+      "-maxrate",
+      "2500k",
+      "-bufsize",
+      "5000k",
+      "-g",
+      String(FPS * 2),
+      "-c:a",
+      "aac",
+      "-b:a",
+      "128k",
+      "-ar",
+      "44100",
+      "-f",
+      "flv",
+      RTMP_URL,
+    ];
+
+    console.log(
+      `daily-fysc-stream: cycle ${cycle} streaming ${streamSeconds}s to YouTube -> ${RTMP_URL.replace(/live2\/.*/, "live2/<key>")}`,
+    );
+    const ffmpeg = spawn("ffmpeg", args, { stdio: ["ignore", "pipe", "pipe"] });
+    currentFfmpeg = ffmpeg;
+    fs.writeFileSync("stream.pid", String(ffmpeg.pid));
+    ffmpeg.stdout.on("data", (chunk) => process.stdout.write(chunk));
+    ffmpeg.stderr.on("data", (chunk) => process.stderr.write(chunk));
+
+    // While streaming, fetch fresh data and pre-render the next cycle in parallel.
+    let next = null;
+    const preRenderPromise = (async () => {
+      const nextCycle = cycle + 1;
+      // If the admin-set duration will be over by the time this cycle ends,
+      // there is no next cycle to prepare.
+      if (computeEffectiveDuration() - streamSeconds <= 0) return null;
+      let nextData = data;
+      try {
+        nextData = await loadPeriodData();
+      } catch (error) {
+        console.error(`daily-fysc-stream: data refresh failed, reusing previous data: ${error.message}`);
+      }
+      if (!nextData.period) return null;
+      const rendered = await renderLoop(nextData, tmpDir, nextCycle);
+      await renderLoopMp4(rendered.loopFile, rendered.concatFile, rendered.cycleSeconds, nextCycle);
+      return { data: nextData, loopFile: rendered.loopFile, cycleSeconds: rendered.cycleSeconds };
+    })().catch((error) => {
+      console.error(`daily-fysc-stream: pre-render failed: ${error.message}`);
+      return null;
+    });
+
+    const code = await new Promise((resolve) => {
+      ffmpeg.on("error", (error) => {
+        console.error("daily-fysc-stream: failed to start ffmpeg", error);
+        resolve(1);
+      });
+      ffmpeg.on("exit", (exitCode) => resolve(exitCode ?? 0));
+    });
+    currentFfmpeg = null;
+    next = await preRenderPromise;
+    if (stopping) break;
+
+    // Cycle finished. If the admin-set duration is up, stop. If ffmpeg exited
+    // with an error before the cycle's time, stop too (don't spin).
+    if (computeEffectiveDuration() <= 0) break;
+    if (code !== 0) {
+      console.error(`daily-fysc-stream: ffmpeg exited with code ${code}; stopping.`);
+      shutdown(1);
+    }
+    if (!next) break;
+    data = next.data;
+    // Delete the old loop file now that the next one is ready.
+    try { fs.rmSync(current.loopFile, { force: true }); } catch (_) {}
+    current = next;
+    cycle += 1;
+  }
+  shutdown(0);
 }
 
 main().catch((error) => fail(error?.stack || String(error)));
