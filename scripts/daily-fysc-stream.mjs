@@ -438,7 +438,7 @@ function computeEffectiveDuration() {
 }
 
 async function main() {
-  const data = await loadPeriodData();
+  let data = await loadPeriodData();
   if (!data.period) fail('No active Daily FYSC period');
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'daily-fysc-stream-'));
