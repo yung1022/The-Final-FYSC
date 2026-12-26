@@ -352,19 +352,30 @@ async function main() {
     sceneFiles.push(ok ? pngFile : svgFile);
   }
 
-  // Build a concat playlist: each scene image is repeated for SCENE_SECONDS,
-  // then the playlist loops until the admin-set duration ends.
-  const concat = sceneFiles
-    .map(
-      (file) =>
+  // Build a concat playlist covering the whole admin-set duration. The concat
+  // demuxer does NOT support `-stream_loop -1`, so instead we repeat the scene
+  // list enough times to fill DURATION (each scene lasts SCENE_SECONDS).
+  // ffmpeg stops at `-t DURATION`, so a little overshoot is fine.
+  const cycleSeconds = sceneFiles.length * SCENE_SECONDS;
+  const cycles = Math.max(1, Math.ceil(DURATION / cycleSeconds) + 1);
+  const concatEntries = [];
+  for (let cycle = 0; cycle < cycles; cycle += 1) {
+    for (const file of sceneFiles) {
+      concatEntries.push(
         `file '${file.replace(/'/g, "'\\''")}'\nduration ${SCENE_SECONDS}`,
-    )
-    .concat([
-      `file '${sceneFiles[sceneFiles.length - 1].replace(/'/g, "'\\''")}'`,
-    ])
-    .join('\n');
+      );
+    }
+  }
+  // ffmpeg needs the final image listed once more without a duration to end
+  // the last frame correctly.
+  concatEntries.push(
+    `file '${sceneFiles[sceneFiles.length - 1].replace(/'/g, "'\\''")}'`,
+  );
   const concatFile = path.join(tmpDir, "scenes.txt");
-  fs.writeFileSync(concatFile, concat + "\n");
+  fs.writeFileSync(concatFile, concatEntries.join('\n') + '\n');
+  console.log(
+    `daily-fysc-stream: ${sceneFiles.length} scenes × ${SCENE_SECONDS}s, ${cycles} cycles for ${DURATION}s`,
+  );
 
   const args = [
     "-y",
@@ -372,9 +383,6 @@ async function main() {
     // whole duration as fast as it can and floods the socket ("100 buffers
     // queued"), then the connection drops ~30s in.
     "-re",
-    // Loop the scene playlist until the admin-set duration ends.
-    "-stream_loop",
-    "-1",
     "-f",
     "concat",
     "-safe",
