@@ -136,6 +136,53 @@ test("snapshotFromLeaderboard writes hours and /api/elo returns the strict zero-
   }
 });
 
+test("snapshot records the DISPLAYED subscribers (offline growth + yt subs), not just stored", async () => {
+  const originalFetch = global.fetch;
+  const originalDbUrl = process.env.FIREBASE_DB_URL;
+  process.env.FIREBASE_DB_URL = "https://elo-test.example";
+  const snapDate = new Date("2026-01-01T13:00:00.000Z");
+  const nowUnix = Math.floor(snapDate.getTime() / 1000);
+  global.fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith("/leaderboard.json")) {
+      return {
+        ok: true,
+        json: async () => ({
+          a: {
+            userId: "a",
+            ytid: "UC_A",
+            name: "Alpha",
+            youtubeName: "Alpha",
+            // stored 1000 + tempsub 250 + yt pending (fully accrued -> 500)
+            // + offline growth fully accrued (-> 300) = 2050
+            subscribers: 1000,
+            tempsub: 250,
+            ytgrowth: 500,
+            ytofflineduration: nowUnix - 10000000, // long ago => fully accrued
+            growth: 300,
+            offlineduration: nowUnix - 10000000,
+          },
+        }),
+      };
+    }
+    return { ok: false, status: 404 };
+  };
+
+  const env = { DB: createFakeD1() };
+  try {
+    await eloHandler.snapshotFromLeaderboard(env, snapDate);
+    const res = await callHandler({ method: "GET", url: "/api/elo" }, env);
+    assert.equal(res.statusCode, 200);
+    const entry = res.body.entries[0];
+    // Displayed subscribers (2050), NOT the raw stored 1000.
+    assert.equal(entry.subscribers, 2050);
+  } finally {
+    global.fetch = originalFetch;
+    if (originalDbUrl === undefined) delete process.env.FIREBASE_DB_URL;
+    else process.env.FIREBASE_DB_URL = originalDbUrl;
+  }
+});
+
 test("snapshot endpoint is protected by token", async () => {
   const env = { DB: createFakeD1(), DAILY_FYSC_STREAM_TOKEN: "tok" };
   const denied = await callHandler(

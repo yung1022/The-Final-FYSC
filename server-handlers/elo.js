@@ -1,13 +1,18 @@
 const store = require("./lib/elo-store");
 const leaderboard = require("./leaderboard");
+const { displayedSubscribers } = require("../lib/offline-growth");
 
 /**
  * Snapshot every channel's subscriber count from the main leaderboard into
- * D1 sub_history. Called by the Worker cron every hour, and also available via
+ * D1 sub_history. The recorded number is the *displayed* subscriber count
+ * (stored subscribers + tempsub + pending YouTube growth + offline growth),
+ * exactly what the stats (Select user) page shows — not only the stored value.
+ * Called by the Worker cron every hour, and also available via
  * POST /api/elo/snapshot (admin/token).
  */
 async function snapshotFromLeaderboard(env, date = new Date()) {
   const entries = await leaderboard.readEntries();
+  const nowUnix = Math.floor(date.getTime() / 1000);
   const mapped = entries
     .map((entry) => ({
       channelId: String(
@@ -17,7 +22,8 @@ async function snapshotFromLeaderboard(env, date = new Date()) {
           entry?.userId ??
           "",
       ).trim(),
-      subscribers: entry?.subscribers ?? 0,
+      // Displayed subscribers = stored + tempsub + pending yt growth + offline growth
+      subscribers: Math.round(displayedSubscribers(entry, nowUnix)),
       name: entry?.youtubeName || entry?.name || null,
       image: entry?.youtubeImage || entry?.image || null,
     }))
