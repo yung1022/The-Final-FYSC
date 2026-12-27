@@ -39,6 +39,7 @@ const routes = new Map([
   ['/api/elo/hourly-gain', api(elo)],
   ['/api/elo/daily-gain', api(elo)],
   ['/api/elo/snapshot', api(elo)],
+  ['/api/elo/user', api(elo)],
 ]);
 
 function matchRoute(path) {

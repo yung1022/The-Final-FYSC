@@ -289,7 +289,13 @@ async function readEntries() {
 
   const data = await response.json();
   if (!data) return [];
-  return Array.isArray(data) ? data.filter(Boolean) : Object.values(data);
+  if (Array.isArray(data)) return data.filter(Boolean);
+  // Attach the Firebase key as `userId` when the entry has none, so callers
+  // that match by userId (e.g. the Elo snapshot / per-user lookup) find it.
+  return Object.entries(data).map(([key, value]) => {
+    const entry = value && typeof value === 'object' ? value : {};
+    return { ...entry, userId: entry.userId || key };
+  });
 }
 
 async function writeEntry(entry, key) {

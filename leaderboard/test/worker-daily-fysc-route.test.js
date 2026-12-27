@@ -35,3 +35,15 @@ test("worker returns 404 for unknown daily-fysc subpaths", async () => {
   const body = await response.json();
   assert.match(body.error, /not found/i);
 });
+
+test("worker routes the Elo user endpoints (query and path forms)", async () => {
+  for (const path of ["/api/elo/user?channelId=UC_X", "/api/elo/user/UC_X", "/api/elo"]) {
+    const response = await worker.fetch(
+      new Request(`https://example.test${path}`, { method: "GET" }),
+      { CORS_ORIGINS: "*", DB: { prepare() { throw new Error("no db in route test"); } } },
+    );
+    // Must NOT be the worker's generic "Route not found" 404.
+    const text = await response.text();
+    assert.ok(!/Route not found/.test(text), `${path} should be routed, got ${text}`);
+  }
+});

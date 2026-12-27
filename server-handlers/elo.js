@@ -165,23 +165,36 @@ module.exports = async function handler(req, res) {
         sendJson(res, 400, { error: "channelId or userId is required" });
         return;
       }
-      // The chain may be keyed by the YouTube channel id; the stats panel
-      // links use the Discord userId. Try the given id, then fall back to the
-      // channel id stored for that Discord user on the main leaderboard.
+      // The snapshot may be keyed by the YouTube channel id; the stats panel
+      // links use the Discord userId. Try the given id, then resolve it through
+      // the main leaderboard (match by userId, ytid, youtubeChannelId or
+      // channelId) to find the snapshot key.
       let user = await store.getUserEloData(req.env, queryId);
       if (!user.found) {
         try {
           const entries = await leaderboard.readEntries();
-          const match = entries.find(
-            (entry) => String(entry?.userId ?? "") === queryId,
+          const idLike = (value) => String(value ?? "").trim();
+          const candidateEntry = entries.find((entry) =>
+            [
+              entry?.userId,
+              entry?.ytid,
+              entry?.youtubeChannelId,
+              entry?.channelId,
+            ].some((v) => idLike(v) === queryId),
           );
-          const alt = match
-            ? String(
-                match.ytid ?? match.youtubeChannelId ?? match.channelId ?? "",
-              ).trim()
-            : "";
-          if (alt && alt !== queryId) {
+          const candidates = candidateEntry
+            ? [
+                candidateEntry.ytid,
+                candidateEntry.youtubeChannelId,
+                candidateEntry.channelId,
+                candidateEntry.userId,
+              ]
+                .map(idLike)
+                .filter((v) => v && v !== queryId)
+            : [];
+          for (const alt of candidates) {
             user = await store.getUserEloData(req.env, alt);
+            if (user.found) break;
           }
         } catch (_) {
           // ignore lookup failure; respond 404 below
