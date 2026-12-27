@@ -99,3 +99,76 @@ body.fysc-has-sidebar nav {
     --nav-width: 190px;
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Mobile-friendly: prevent horizontal overflow on every page.        */
+/* ------------------------------------------------------------------ */
+html,
+body {
+  max-width: 100%;
+  overflow-x: hidden;
+}
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+img,
+video,
+canvas,
+svg {
+  max-width: 100%;
+}
+/* Wide tables scroll horizontally instead of pushing the page wide. */
+table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  white-space: nowrap;
+}
+/* Tables inside scroll containers keep their cell alignment. */
+table thead,
+table tbody {
+  width: 100%;
+}
+pre,
+code {
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+/* Stack 2/3-column grids on narrow screens. */
+@media (max-width: 760px) {
+  .panel {
+    padding: 16px 12px;
+  }
+  main {
+    width: calc(100% - 20px);
+  }
+  .stats,
+  .stats-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .row > * {
+    flex: 1 1 auto;
+  }
+}
+@media (max-width: 480px) {
+  .stats,
+  .stats-grid {
+    grid-template-columns: 1fr;
+  }
+  .who {
+    min-width: 0;
+  }
+  .name,
+  .who .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}

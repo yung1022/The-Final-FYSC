@@ -151,6 +151,8 @@
         width: 100%;
         height: auto;
         display: block;
+        cursor: crosshair;
+        touch-action: pan-y;
       }
       .chart .grid-line {
         stroke: rgba(255, 255, 255, 0.06);
@@ -167,6 +169,35 @@
       }
       .chart .dot {
         stroke-width: 1.5;
+      }
+      .chart .hover-line {
+        pointer-events: none;
+      }
+      .chart .hover-dot {
+        pointer-events: none;
+      }
+      .tooltip {
+        position: absolute;
+        pointer-events: none;
+        background: #0b1823;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 6px 10px;
+        font-size: 12px;
+        font-weight: 700;
+        color: var(--ink);
+        white-space: nowrap;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+        z-index: 5;
+      }
+      .tooltip strong {
+        font-size: 13px;
+      }
+      .tooltip .tt-time {
+        margin-top: 2px;
+        color: var(--muted);
+        font-weight: 600;
+        font-size: 11px;
       }
       .legend {
         display: flex;
@@ -343,7 +374,65 @@
           ${grid.join("")}
           <path class="line" d="${path}" stroke="${opts.color}"/>
           ${dots}${last}${xLabels}
-        </svg>`;
+          <line class="hover-line" x1="0" y1="${padT}" x2="0" y2="${height - padB}" stroke="${opts.color}" stroke-opacity="0.6" stroke-dasharray="3 3" visibility="hidden"/>
+          <circle class="hover-dot" cx="0" cy="0" r="5.5" fill="${opts.color}" stroke="#0b1823" stroke-width="2" visibility="hidden"/>
+        </svg>
+        <div class="tooltip" hidden></div>`;
+
+        // --- interactivity: hover/touch shows the nearest point's value ---------
+        const svg = el.querySelector("svg");
+        const hoverLine = el.querySelector(".hover-line");
+        const hoverDot = el.querySelector(".hover-dot");
+        const tooltip = el.querySelector(".tooltip");
+
+        function showAt(clientX) {
+          const rect = svg.getBoundingClientRect();
+          if (!rect.width) return;
+          // Map the pointer into the viewBox coordinate space.
+          const vbX = ((clientX - rect.left) / rect.width) * width;
+          let idx = 0;
+          let best = Infinity;
+          for (let i = 0; i < data.length; i += 1) {
+            const d = Math.abs(x(i) - vbX);
+            if (d < best) {
+              best = d;
+              idx = i;
+            }
+          }
+          const p = data[idx];
+          const px = x(idx);
+          const py = plotY(opts.value(p));
+          hoverLine.setAttribute("x1", px);
+          hoverLine.setAttribute("x2", px);
+          hoverLine.setAttribute("visibility", "visible");
+          hoverDot.setAttribute("cx", px);
+          hoverDot.setAttribute("cy", py);
+          hoverDot.setAttribute("visibility", "visible");
+
+          tooltip.hidden = false;
+          tooltip.innerHTML = opts.tooltip(p);
+          // Position the tooltip above the point (clamped inside the chart).
+          const left = Math.max(0, Math.min(rect.width - tooltip.offsetWidth, (px / width) * rect.width - tooltip.offsetWidth / 2));
+          const top = Math.max(0, (py / height) * rect.height - tooltip.offsetHeight - 10);
+          tooltip.style.left = `${left + svg.offsetLeft}px`;
+          tooltip.style.top = `${top + svg.offsetTop}px`;
+        }
+
+        function hide() {
+          hoverLine.setAttribute("visibility", "hidden");
+          hoverDot.setAttribute("visibility", "hidden");
+          tooltip.hidden = true;
+        }
+
+        svg.addEventListener("mousemove", (e) => showAt(e.clientX));
+        svg.addEventListener("mouseleave", hide);
+        svg.addEventListener("touchstart", (e) => {
+          if (e.touches && e.touches[0]) showAt(e.touches[0].clientX);
+        }, { passive: true });
+        svg.addEventListener("touchmove", (e) => {
+          if (e.touches && e.touches[0]) showAt(e.touches[0].clientX);
+        }, { passive: true });
+        svg.addEventListener("touchend", hide);
       }
 
       function timeLabel(iso) {
@@ -406,6 +495,8 @@
             <div class="stat"><span>Elo &#177;</span><strong style="color:${(latest.eloDelta || 0) >= 0 ? "var(--green)" : "var(--red)"}">${(latest.eloDelta || 0) >= 0 ? "+" : ""}${Number(latest.eloDelta ?? 0).toFixed(1)}</strong></div>
           `;
 
+          const tipTime = (p) => (p.at ? new Date(p.at).toLocaleString() : "");
+
           // Subscribers history (hourly) — normal (linear) graph.
           drawChart("subs-chart", history, {
             value: (p) => p.subscribers,
@@ -413,6 +504,7 @@
             aria: "Subscriber history",
             format: (v) => Math.round(v).toLocaleString(),
             timeLabel,
+            tooltip: (p) => `<strong>${fmt(p.subscribers)}</strong> subscribers<div class="tt-time">${esc(tipTime(p))}</div>`,
           });
 
           // Elo history (hourly)
@@ -423,6 +515,7 @@
             format: (v) => v.toFixed(0),
             timeLabel,
             minSpan: 10,
+            tooltip: (p) => `<strong>${Number(p.elo).toFixed(1)}</strong> Elo (${p.eloDelta >= 0 ? "+" : ""}${Number(p.eloDelta).toFixed(1)})<div class="tt-time">${esc(tipTime(p))}</div>`,
           });
 
           // Rank history (hourly) — log scale, rank 1 at the top (inverted axis).
@@ -434,6 +527,7 @@
             format: (v) => `#${Math.round(Math.pow(10, v))}`,
             timeLabel,
             minSpan: 0.1,
+            tooltip: (p) => `<strong>#${p.rank}</strong> Elo rank<div class="tt-time">${esc(tipTime(p))}</div>`,
           });
 
           // Displayed-subscriber rank history (hourly, log scale).
@@ -445,6 +539,7 @@
             format: (v) => `#${Math.round(Math.pow(10, v))}`,
             timeLabel,
             minSpan: 0.1,
+            tooltip: (p) => `<strong>#${p.subscribersRank}</strong> subscriber rank<div class="tt-time">${esc(tipTime(p))}</div>`,
           });
 
           statusEl.className = "";

@@ -125,24 +125,35 @@ module.exports = async function handler(req, res) {
           // so the yt/post feed and leaderboard read it with no Discord involved.
           const channelKey = encodeURIComponent(channel);
           const existingEntry = await readFirebaseRecord(`leaderboard/${channelKey}`);
+          // Already in the database? Abort the connection (don't overwrite).
+          if (existingEntry && Object.keys(existingEntry).length > 0) {
+            await deleteFirebaseRecord(firebasePath);
+            res.writeHead(409);
+            res.end(JSON.stringify({
+              error: 'This YouTube channel is already connected',
+              connectId,
+              youtubeChannelId: channel,
+              alreadyConnected: true,
+            }));
+            return;
+          }
           const { profile, source: youtubeProfileSource } = await fetchYouTubeChannelProfileWithSource(channel);
           const now = new Date().toISOString();
           const entry = {
-            ...(existingEntry && typeof existingEntry === 'object' ? existingEntry : {}),
             id: channel,
             userId: channel,
             ytid: channel,
             youtubeChannelId: channel,
             discordUserId: null,
-            youtubeName: profile.name || existingEntry?.youtubeName || null,
-            youtubeImage: profile.image || existingEntry?.youtubeImage || null,
+            youtubeName: profile.name || null,
+            youtubeImage: profile.image || null,
             youtubeProfileSource,
             // Name = @handle, image = channel avatar (YouTube page metadata);
-            // fall back to whatever the entry had, then a generic label.
-            name: profile.name || existingEntry?.youtubeName || existingEntry?.name || `Channel ${channel}`,
-            image: profile.image || existingEntry?.youtubeImage || existingEntry?.image || null,
-            subscribers: Number(existingEntry?.subscribers ?? 0),
-            createdAt: existingEntry?.createdAt || now,
+            // fall back to a generic label.
+            name: profile.name || `Channel ${channel}`,
+            image: profile.image || null,
+            subscribers: 0,
+            createdAt: now,
             updatedAt: now,
           };
           await writeFirebaseRecord(`leaderboard/${channelKey}`, entry);
@@ -162,6 +173,37 @@ module.exports = async function handler(req, res) {
 
         const userPath = `leaderboard/${encodeURIComponent(userId)}`;
         const userRecord = await readFirebaseRecord(userPath);
+        const existingChannel = sanitizeString(
+          userRecord?.ytid ?? userRecord?.youtubeChannelId ?? null,
+        );
+        // Already in the database? Abort the connection:
+        //  - the Discord user already has a (different) YouTube channel linked, or
+        //  - this channel is already linked to a different leaderboard entry.
+        if (existingChannel && existingChannel !== channel) {
+          await deleteFirebaseRecord(firebasePath);
+          res.writeHead(409);
+          res.end(JSON.stringify({
+            error: 'This Discord user is already connected to a YouTube channel',
+            connectId,
+            existingChannel,
+            alreadyConnected: true,
+          }));
+          return;
+        }
+        const legacyChannelPath = `leaderboard/${encodeURIComponent(channel)}`;
+        const legacyEntry = await readFirebaseRecord(legacyChannelPath);
+        const legacyLinkedToOther = legacyEntry && legacyEntry.discordUserId && legacyEntry.discordUserId !== userId;
+        if (legacyLinkedToOther) {
+          await deleteFirebaseRecord(firebasePath);
+          res.writeHead(409);
+          res.end(JSON.stringify({
+            error: 'This YouTube channel is already connected to another user',
+            connectId,
+            youtubeChannelId: channel,
+            alreadyConnected: true,
+          }));
+          return;
+        }
         const { profile, source: youtubeProfileSource } = await fetchYouTubeChannelProfileWithSource(channel);
         const updatedUserRecord = {
           ...(userRecord && typeof userRecord === 'object' ? userRecord : {}),
@@ -173,8 +215,6 @@ module.exports = async function handler(req, res) {
 
         // If the channel previously connected YouTube-only (entry keyed by the
         // channel ID), migrate it to this Discord identity so no history is lost.
-        const legacyChannelPath = `leaderboard/${encodeURIComponent(channel)}`;
-        const legacyEntry = await readFirebaseRecord(legacyChannelPath);
         const migrated = legacyEntry && legacyEntry.youtubeChannelId === channel && !legacyEntry.discordUserId;
         if (migrated) {
           await writeFirebaseRecord(userPath, {
@@ -304,22 +344,33 @@ module.exports = async function handler(req, res) {
         // YouTube-only connect via POST (no Discord) — same channel-keyed entry.
         const channelKey = encodeURIComponent(channel);
         const existingEntry = await readFirebaseRecord(`leaderboard/${channelKey}`);
+        // Already in the database? Abort the connection (don't overwrite).
+        if (existingEntry && Object.keys(existingEntry).length > 0) {
+          await deleteFirebaseRecord(firebasePath);
+          res.writeHead(409);
+          res.end(JSON.stringify({
+            error: 'This YouTube channel is already connected',
+            connectId,
+            youtubeChannelId: channel,
+            alreadyConnected: true,
+          }));
+          return;
+        }
         const { profile, source: youtubeProfileSource } = await fetchYouTubeChannelProfileWithSource(channel);
         const now = new Date().toISOString();
         const entry = {
-          ...(existingEntry && typeof existingEntry === 'object' ? existingEntry : {}),
           id: channel,
           userId: channel,
           ytid: channel,
           youtubeChannelId: channel,
           discordUserId: null,
-          youtubeName: profile.name || existingEntry?.youtubeName || existingEntry?.name || null,
-          youtubeImage: profile.image || existingEntry?.youtubeImage || existingEntry?.image || null,
+          youtubeName: profile.name || null,
+          youtubeImage: profile.image || null,
           youtubeProfileSource,
-          name: profile.name || existingEntry?.youtubeName || existingEntry?.name || `Channel ${channel}`,
-          image: profile.image || existingEntry?.youtubeImage || existingEntry?.image || null,
-          subscribers: Number(existingEntry?.subscribers ?? 0),
-          createdAt: existingEntry?.createdAt || now,
+          name: profile.name || `Channel ${channel}`,
+          image: profile.image || null,
+          subscribers: 0,
+          createdAt: now,
           updatedAt: now,
         };
         await writeFirebaseRecord(`leaderboard/${channelKey}`, entry);
@@ -339,6 +390,34 @@ module.exports = async function handler(req, res) {
 
       const userPath = `leaderboard/${encodeURIComponent(userId)}`;
       const userRecord = await readFirebaseRecord(userPath);
+      const existingChannel = sanitizeString(
+        userRecord?.ytid ?? userRecord?.youtubeChannelId ?? null,
+      );
+      // Already in the database? Abort the connection.
+      if (existingChannel && existingChannel !== channel) {
+        await deleteFirebaseRecord(firebasePath);
+        res.writeHead(409);
+        res.end(JSON.stringify({
+          error: 'This Discord user is already connected to a YouTube channel',
+          connectId,
+          existingChannel,
+          alreadyConnected: true,
+        }));
+        return;
+      }
+      const legacyChannelPath = `leaderboard/${encodeURIComponent(channel)}`;
+      const legacyEntry = await readFirebaseRecord(legacyChannelPath);
+      if (legacyEntry && legacyEntry.discordUserId && legacyEntry.discordUserId !== userId) {
+        await deleteFirebaseRecord(firebasePath);
+        res.writeHead(409);
+        res.end(JSON.stringify({
+          error: 'This YouTube channel is already connected to another user',
+          connectId,
+          youtubeChannelId: channel,
+          alreadyConnected: true,
+        }));
+        return;
+      }
       const { profile, source: youtubeProfileSource } = await fetchYouTubeChannelProfileWithSource(channel);
       const updatedUserRecord = {
         ...(userRecord && typeof userRecord === 'object' ? userRecord : {}),
@@ -348,8 +427,6 @@ module.exports = async function handler(req, res) {
         updatedAt: new Date().toISOString(),
       };
       // Migrate a YouTube-only entry to the Discord identity when one exists.
-      const legacyChannelPath = `leaderboard/${encodeURIComponent(channel)}`;
-      const legacyEntry = await readFirebaseRecord(legacyChannelPath);
       const migrated = legacyEntry && legacyEntry.youtubeChannelId === channel && !legacyEntry.discordUserId;
       if (migrated) {
         await writeFirebaseRecord(userPath, {
