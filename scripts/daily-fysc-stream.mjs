@@ -12,6 +12,12 @@
  * The data list is re-fetched every REFRESH_SECONDS (default 15s) and the
  * scene rotates each cycle so newly added channels appear quickly.
  *
+ * A single persistent ffmpeg reads raw RGB frames from stdin (pipe:0) and keeps
+ * ONE RTMP connection open for the whole admin-set duration; Node writes the
+ * frames at real time and swaps the scene image whenever the data refreshes.
+ * This avoids the earlier reconnects (which left YouTube at "Preparing
+ * stream") and the concat-playlist re-read quirks (where the data vanished).
+ *
  * Usage: node scripts/daily-fysc-stream.mjs
  * Env:
  *   RTMP_URL            rtmp://a.rtmp.youtube.com/live2/<key>
@@ -339,6 +345,39 @@ async function rasterize(svgFile, pngFile) {
   }
 }
 
+/**
+ * Decode a scene image (PNG or SVG) to one raw RGB24 frame (WIDTH*HEIGHT*3 bytes)
+ * using a short-lived ffmpeg. Returns a Buffer.
+ */
+function decodeFrameToRgb(imageFile) {
+  return new Promise((resolve, reject) => {
+    const args = [
+      '-v', 'error',
+      '-i', imageFile,
+      '-vf', `scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=decrease,pad=${WIDTH}:${HEIGHT}:(ow-iw)/2:(oh-ih)/2,format=rgb24`,
+      '-frames:v', '1',
+      '-f', 'rawvideo',
+      '-pix_fmt', 'rgb24',
+      'pipe:1',
+    ];
+    const child = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const chunks = [];
+    let stderr = '';
+    child.stdout.on('data', (c) => chunks.push(c));
+    child.stderr.on('data', (c) => { stderr += c; });
+    child.on('error', reject);
+    child.on('exit', (code) => {
+      const buf = Buffer.concat(chunks);
+      const expected = WIDTH * HEIGHT * 3;
+      if (code === 0 && buf.length >= expected) {
+        resolve(buf.subarray(0, expected));
+      } else {
+        reject(new Error(`decode failed (${code}): ${stderr.slice(-500)}`));
+      }
+    });
+  });
+}
+
 function computeEffectiveDuration() {
   let effectiveDuration = DURATION;
   if (process.env.STREAM_ENDS_AT) {
@@ -350,42 +389,11 @@ function computeEffectiveDuration() {
   return effectiveDuration;
 }
 
-/**
- * Render one scene to a PNG file for a given cycle.
- * Returns { sceneFile, sceneId }.
- */
-async function renderScene(data, tmpDir, cycle) {
-  const period = data.period;
-  const entries = Array.isArray(data.entries) ? data.entries : [];
-  await prefetchAvatars(entries);
-  const footer = `Daily FYSC · ${period.name || period.id} · top 20 only`;
-  const sceneBuilders = [
-    { id: "leaderboard", build: () => leaderboardScene(period, entries, footer) },
-    { id: "fastest", build: () => fastestScene(period, entries, footer) },
-    { id: "leaderboard2", build: () => leaderboardScene(period, entries, footer) },
-    { id: "recent", build: () => recentScene(period, entries, footer) },
-  ];
-  const scene = sceneBuilders[cycle % sceneBuilders.length];
-  const svg = scene.build();
-  const svgFile = writeScene(tmpDir, `c${cycle}-${scene.id}`, svg);
-  const pngFile = path.join(tmpDir, `c${cycle}-${scene.id}.png`);
-  const ok = await rasterize(svgFile, pngFile);
-  return { sceneFile: ok ? pngFile : svgFile, sceneId: scene.id };
-}
-
-function concatEntry(sceneFile, seconds) {
-  // ffmpeg's concat demuxer needs the file repeated after its duration so the
-  // last frame of a scene is held for the full `seconds` before moving on.
-  const quoted = `file '${sceneFile.replace(/'/g, "'\\''")}'`;
-  return `${quoted}\nduration ${seconds}\n${quoted}`;
-}
-
 async function main() {
   let data = await loadPeriodData();
   if (!data.period) fail('No active Daily FYSC period');
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'daily-fysc-stream-'));
-  const playlistFile = path.join(tmpDir, 'playlist.txt');
   let currentFfmpeg = null;
   let stopping = false;
 
@@ -406,81 +414,41 @@ async function main() {
   // ---------------------------------------------------------------------
   // ONE persistent ffmpeg / ONE RTMP connection for the whole duration.
   // ---------------------------------------------------------------------
-  // Previously we reconnected every 15s (a fresh ffmpeg per cycle). YouTube
-  // keeps the stream at "Preparing stream" if the publisher keeps dropping and
-  // reconnecting. Instead we run a single ffmpeg that reads a concat playlist
-  // and we APPEND fresh scene entries to that playlist while it plays.
-  let cycle = 0;
-
-  // Write the first few scenes up front so ffmpeg has a buffer to start with.
-  const prewarm = 3;
-  for (let i = 0; i < prewarm; i += 1) {
-    const { sceneFile } = await renderScene(data, tmpDir, cycle);
-    fs.appendFileSync(
-      playlistFile,
-      concatEntry(sceneFile, perSceneSeconds) + '\n',
-      'utf8',
-    );
-    cycle += 1;
-  }
-
+  // We run a single ffmpeg that reads RAW RGB frames from stdin (pipe:0) and
+  // push to YouTube. Node writes the frames at real time and can swap the
+  // current scene image whenever the data refreshes every REFRESH_SECONDS —
+  // no reconnect (which would keep YouTube at "Preparing stream"), and no
+  // concat-playlist re-reading quirks (which made the data vanish).
   const streamArgs = [
     "-y",
-    // Real-time pacing on the video (concat) input.
-    "-re",
-    // Keep re-reading the playlist so appended scenes are picked up while the
-    // same RTMP connection stays open (no reconnect -> YouTube goes Live).
-    "-stream_loop",
-    "-1",
-    "-f",
-    "concat",
-    "-safe",
-    "0",
-    "-i",
-    playlistFile,
-    // Silent stereo audio for the whole stream.
-    "-f",
-    "lavfi",
-    "-i",
-    "anullsrc=r=44100:cl=stereo",
-    // Output options: stop at the admin-set duration.
-    "-t",
-    String(computeEffectiveDuration()),
-    "-vf",
-    `fps=${FPS},scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=decrease,pad=${WIDTH}:${HEIGHT}:(ow-iw)/2:(oh-ih)/2,format=yuv420p`,
-    "-c:v",
-    "libx264",
-    "-preset",
-    "veryfast",
-    "-tune",
-    "zerolatency",
-    "-profile:v",
-    "high",
-    "-pix_fmt",
-    "yuv420p",
-    "-b:v",
-    "2500k",
-    "-maxrate",
-    "2500k",
-    "-bufsize",
-    "5000k",
-    "-g",
-    String(FPS * 2),
-    "-c:a",
-    "aac",
-    "-b:a",
-    "128k",
-    "-ar",
-    "44100",
-    "-f",
-    "flv",
+    "-f", "rawvideo",
+    "-pix_fmt", "rgb24",
+    "-s", `${WIDTH}x${HEIGHT}`,
+    "-r", String(FPS),
+    "-i", "pipe:0",
+    "-f", "lavfi",
+    "-i", "anullsrc=r=44100:cl=stereo",
+    "-t", String(computeEffectiveDuration()),
+    "-c:v", "libx264",
+    "-preset", "veryfast",
+    "-tune", "zerolatency",
+    "-profile:v", "high",
+    "-pix_fmt", "yuv420p",
+    "-b:v", "2500k",
+    "-maxrate", "2500k",
+    "-bufsize", "5000k",
+    "-g", String(FPS * 2),
+    "-c:a", "aac",
+    "-b:a", "128k",
+    "-ar", "44100",
+    "-f", "flv",
     RTMP_URL,
   ];
 
   console.log(
     `daily-fysc-stream: starting ONE RTMP connection for ${computeEffectiveDuration()}s -> ${RTMP_URL.replace(/live2\/.*/, "live2/<key>")}`,
   );
-  const ffmpeg = spawn("ffmpeg", streamArgs, { stdio: ["ignore", "pipe", "pipe"] });
+  const ffmpeg = spawn("ffmpeg", streamArgs, { stdio: ["pipe", "pipe", "pipe"] });
   currentFfmpeg = ffmpeg;
   fs.writeFileSync("stream.pid", String(ffmpeg.pid));
   ffmpeg.stdout.on("data", (chunk) => process.stdout.write(chunk));
@@ -494,14 +462,72 @@ async function main() {
     ffmpeg.on("exit", (exitCode) => resolve(exitCode ?? 0));
   });
 
-  // ---------------------------------------------------------------------
-  // Refresh loop: every REFRESH_SECONDS fetch the latest data, render the
-  // next scene and APPEND it to the playlist ffmpeg is reading. The concat
-  // demuxer re-reads the playlist at EOF, so the connection stays open.
-  // ---------------------------------------------------------------------
-  const refreshMs = Math.max(1, REFRESH_SECONDS) * 1000;
+  // Hold the current frame buffer (and its scene index) so the writer loop and
+  // the refresh loop can hand over new frames safely.
+  let currentFrame = null;
+  const sceneBuilders = (period, entries) => {
+    const footer = `Daily FYSC · ${period.name || period.id} · top 20 only`;
+    return [
+      { id: "leaderboard", build: () => leaderboardScene(period, entries, footer) },
+      { id: "fastest", build: () => fastestScene(period, entries, footer) },
+      { id: "leaderboard2", build: () => leaderboardScene(period, entries, footer) },
+      { id: "recent", build: () => recentScene(period, entries, footer) },
+    ];
+  };
 
-  const keepAlive = (async () => {
+  let cycle = 0;
+
+  // Render a scene to a raw RGB frame for the given cycle, updating currentFrame.
+  async function loadSceneFrame(sceneData, sceneCycle) {
+    const period = sceneData.period;
+    const entries = Array.isArray(sceneData.entries) ? sceneData.entries : [];
+    await prefetchAvatars(entries);
+    const builders = sceneBuilders(period, entries);
+    const scene = builders[sceneCycle % builders.length];
+    const svg = scene.build();
+    const svgFile = writeScene(tmpDir, `c${sceneCycle}-${scene.id}`, svg);
+    const pngFile = path.join(tmpDir, `c${sceneCycle}-${scene.id}.png`);
+    const ok = await rasterize(svgFile, pngFile);
+    const imageFile = ok ? pngFile : svgFile;
+    const rgb = await decodeFrameToRgb(imageFile);
+    currentFrame = rgb;
+    console.log(`daily-fysc-stream: scene ${sceneCycle} (${scene.id}) loaded (${entries.length} entries)`);
+  }
+
+  // First scene before we start writing frames.
+  await loadSceneFrame(data, cycle);
+
+  // Write frames to ffmpeg's stdin at FPS until ffmpeg exits or we stop.
+  const writeFrame = () =>
+    new Promise((resolve) => {
+      if (!ffmpeg.stdin.writable) { resolve(false); return; }
+      const frame = currentFrame;
+      ffmpeg.stdin.write(frame, (err) => resolve(!err));
+    });
+
+  const writer = (async () => {
+    const frameMs = 1000 / FPS;
+    let nextAt = Date.now();
+    while (!stopping) {
+      if (!currentFrame) break;
+      const ok = await writeFrame();
+      if (!ok) break;
+      nextAt += frameMs;
+      const delay = Math.max(0, nextAt - Date.now());
+      if (delay > 0) await new Promise((r) => setTimeout(r, delay));
+      // If we fall far behind, resync the clock.
+      if (Date.now() - nextAt > 1000) nextAt = Date.now();
+    }
+    try { ffmpeg.stdin.end(); } catch (_) {}
+  })().catch((error) => {
+    console.error(`daily-fysc-stream: writer failed: ${error.message}`);
+  });
+
+  // ---------------------------------------------------------------------
+  // Refresh loop: every REFRESH_SECONDS fetch fresh data and swap the scene.
+  // ---------------------------------------------------------------------
+  const refreshMs = perSceneSeconds * 1000;
+  const refresher = (async () => {
     while (!stopping && computeEffectiveDuration() > 0) {
       await new Promise((resolve) => setTimeout(resolve, refreshMs));
       if (stopping || computeEffectiveDuration() <= 0) break;
@@ -513,30 +539,32 @@ async function main() {
         console.error(`daily-fysc-stream: data refresh failed, reusing previous data: ${error.message}`);
       }
 
-      const { sceneFile } = await renderScene(data, tmpDir, cycle);
-      fs.appendFileSync(
-        playlistFile,
-        concatEntry(sceneFile, perSceneSeconds) + '\n',
-        'utf8',
-      );
       cycle += 1;
+      try {
+        await loadSceneFrame(data, cycle);
+      } catch (error) {
+        console.error(`daily-fysc-stream: scene render failed: ${error.message}`);
+      }
     }
   })().catch((error) => {
-    console.error(`daily-fysc-stream: keep-alive loop failed: ${error.message}`);
+    console.error(`daily-fysc-stream: refresh loop failed: ${error.message}`);
   });
 
   // Wait for ffmpeg to finish (duration reached or it exited).
   const code = await ffmpegExit;
-  await keepAlive;
+  stopping = true;
+  await Promise.allSettled([writer, refresher]);
   currentFfmpeg = null;
-  if (stopping) return;
-
   if (computeEffectiveDuration() <= 0) {
     console.log("daily-fysc-stream: admin-set duration reached; stream ended.");
     shutdown(0);
   }
+  if (code === 0) {
+    console.log("daily-fysc-stream: ffmpeg finished.");
+    shutdown(0);
+  }
   console.error(`daily-fysc-stream: ffmpeg exited with code ${code}; stopping.`);
-  shutdown(code === 0 ? 0 : 1);
+  shutdown(1);
 }
 
 main().catch((error) => fail(error?.stack || String(error)));
