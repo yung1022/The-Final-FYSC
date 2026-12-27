@@ -24,8 +24,20 @@ async function snapshotFromLeaderboard(env, date = new Date()) {
       ).trim(),
       // Displayed subscribers = stored + tempsub + pending yt growth + offline growth
       subscribers: Math.round(displayedSubscribers(entry, nowUnix)),
-      name: entry?.youtubeName || entry?.name || null,
-      image: entry?.youtubeImage || entry?.image || null,
+      // Same identity the stats panel (Select user) shows: Discord name/avatar
+      // first, falling back to the YouTube channel name/avatar.
+      name:
+        entry?.name ||
+        entry?.displayName ||
+        entry?.username ||
+        entry?.youtubeName ||
+        null,
+      image:
+        entry?.image ||
+        entry?.imageUrl ||
+        entry?.avatarUrl ||
+        entry?.youtubeImage ||
+        null,
     }))
     .filter((entry) => entry.channelId);
   const written = await store.recordSnapshot(env, mapped, date);

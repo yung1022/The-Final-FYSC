@@ -183,6 +183,60 @@ test("snapshot records the DISPLAYED subscribers (offline growth + yt subs), not
   }
 });
 
+test("snapshot uses the Discord name/avatar like the stats panel (falls back to YouTube when missing)", async () => {
+  const originalFetch = global.fetch;
+  const originalDbUrl = process.env.FIREBASE_DB_URL;
+  process.env.FIREBASE_DB_URL = "https://elo-test.example";
+  global.fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith("/leaderboard.json")) {
+      return {
+        ok: true,
+        json: async () => ({
+          a: {
+            userId: "a",
+            ytid: "UC_A",
+            // Discord identity present
+            name: "Discord Alpha",
+            image: "https://cdn.discordapp.com/avatars/a.png",
+            youtubeName: "YT Alpha",
+            youtubeImage: "https://yt3.ggpht.com/alpha=s176",
+            subscribers: 1000,
+          },
+          b: {
+            userId: "b",
+            ytid: "UC_B",
+            // No Discord name/image -> falls back to YouTube
+            youtubeName: "YT Beta",
+            youtubeImage: "https://yt3.ggpht.com/beta=s176",
+            subscribers: 2000,
+          },
+        }),
+      };
+    }
+    return { ok: false, status: 404 };
+  };
+
+  const env = { DB: createFakeD1() };
+  try {
+    await eloHandler.snapshotFromLeaderboard(env, new Date("2026-01-01T13:10:00.000Z"));
+    const res = await callHandler({ method: "GET", url: "/api/elo" }, env);
+    assert.equal(res.statusCode, 200);
+    const a = res.body.entries.find((e) => e.channelId === "UC_A");
+    const b = res.body.entries.find((e) => e.channelId === "UC_B");
+    // Discord wins for A
+    assert.equal(a.name, "Discord Alpha");
+    assert.equal(a.image, "https://cdn.discordapp.com/avatars/a.png");
+    // Falls back to YouTube for B
+    assert.equal(b.name, "YT Beta");
+    assert.equal(b.image, "https://yt3.ggpht.com/beta=s176");
+  } finally {
+    global.fetch = originalFetch;
+    if (originalDbUrl === undefined) delete process.env.FIREBASE_DB_URL;
+    else process.env.FIREBASE_DB_URL = originalDbUrl;
+  }
+});
+
 test("snapshot endpoint is protected by token", async () => {
   const env = { DB: createFakeD1(), DAILY_FYSC_STREAM_TOKEN: "tok" };
   const denied = await callHandler(
