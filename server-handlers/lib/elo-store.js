@@ -413,6 +413,56 @@ function summarizeElo(snapshots) {
   };
 }
 
+/**
+ * Per-channel history from the snapshots: hourly series of displayed
+ * subscribers, Elo and Elo rank for one channel.
+ * Returns { channelId, name, image, points: [{ at, subscribers, elo, eloDelta, rank }] }
+ */
+function computeChannelHistory(snapshots, channelId) {
+  const id = String(channelId ?? "").trim();
+  const points = [];
+  let name = null;
+  let image = null;
+  for (const snap of snapshots || []) {
+    const entry = snap.entries.find((e) => String(e.channelId) === id);
+    if (!entry) continue;
+    if (!name && entry.name) name = entry.name;
+    if (!image && entry.image) image = entry.image;
+    points.push({
+      at: snap.snappedAt,
+      subscribers: Math.round(entry.subscribers),
+      elo: Math.round(entry.elo * 10) / 10,
+      eloDelta: Math.round(entry.eloDelta * 10) / 10,
+      rank: entry.rank,
+    });
+  }
+  return { channelId: id, name, image, points };
+}
+
+/** Per-channel summary + history + latest rank for the public user page. */
+function summarizeChannel(snapshots, channelId) {
+  const history = computeChannelHistory(snapshots, channelId);
+  const latestPoint = history.points[history.points.length - 1] || null;
+  if (!latestPoint) {
+    return {
+      channelId: history.channelId,
+      name: history.name,
+      image: history.image,
+      found: false,
+      latest: null,
+      history: history.points,
+    };
+  }
+  return {
+    channelId: history.channelId,
+    name: history.name,
+    image: history.image,
+    found: true,
+    latest: latestPoint,
+    history: history.points,
+  };
+}
+
 /** Compute everything from the stored history. */
 async function getEloData(env) {
   const rows = await listHistory(env);
@@ -423,6 +473,13 @@ async function getEloData(env) {
     hourlyGains: computeHourlyGains(snapshots),
     dailyGains: computeDailyGains(snapshots),
   };
+}
+
+/** Per-user data (for the public user stats page). */
+async function getUserEloData(env, channelId) {
+  const rows = await listHistory(env);
+  const snapshots = computeStrictZeroSumElo(rows);
+  return summarizeChannel(snapshots, channelId);
 }
 
 module.exports = {
@@ -440,5 +497,8 @@ module.exports = {
   computeHourlyGains,
   computeDailyGains,
   summarizeElo,
+  computeChannelHistory,
+  summarizeChannel,
   getEloData,
+  getUserEloData,
 };

@@ -148,6 +148,7 @@
         padding: 18px 0;
       }
     </style>
+    <link rel="stylesheet" href="/stats/nav.css" />
   </head>
   <body>
     <main>
@@ -222,7 +223,7 @@
                 return `
                 <tr>
                   <td><span class="rank ${index < 3 ? "top" : ""}">${index + 1}</span></td>
-                  <td><div class="who">${avatar}<span class="name">${esc(g.name || g.channelId)}</span></div></td>
+                  <td><a href="/stats/user.html?channelId=${encodeURIComponent(g.channelId)}" style="text-decoration:none;color:inherit"><div class="who">${avatar}<span class="name">${esc(g.name || g.channelId)}</span></div></a></td>
                   <td class="num"><span class="gain ${cls}">${g.gain > 0 ? "+" : ""}${fmt(g.gain)}</span></td>
                   <td class="num">${fmt(g.subscribers)}</td>
                 </tr>`;
@@ -243,5 +244,6 @@
       load();
       setInterval(load, 60000);
     </script>
+      <script src="/stats/nav.js"></script>
   </body>
 </html>

@@ -32,6 +32,7 @@
       .error { color:var(--red); }
       @media (max-width:760px) { header { align-items:flex-start; flex-direction:column; } .hero { grid-template-columns:1fr; } .metric { min-height:130px; border-right:0; border-bottom:1px solid var(--line); } .metric:last-child { border-bottom:0; } .grid { grid-template-columns:1fr; } }
     </style>
+    <link rel="stylesheet" href="/stats/nav.css" />
   </head>
   <body>
     <main class="shell">
@@ -123,5 +124,6 @@
       load();
       setInterval(load, 10000);
     </script>
+      <script src="/stats/nav.js"></script>
   </body>
 </html>

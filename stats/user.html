@@ -1,0 +1,442 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>FYSC User Stats</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/stats/nav.css" />
+    <style>
+      :root {
+        --ink: #f4f9fc;
+        --muted: #9ab1c6;
+        --bg: #08131d;
+        --line: #1d3447;
+        --cyan: #65dbff;
+        --green: #79e7ad;
+        --red: #ff8989;
+        --gold: #ffd479;
+        --violet: #a78bfa;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: linear-gradient(135deg, #07111a, #101f2c 58%, #07111a);
+        color: var(--ink);
+        font-family: "Manrope", sans-serif;
+      }
+      main {
+        width: min(1040px, calc(100% - 32px));
+        margin: 0 auto;
+        padding: 24px 0 64px;
+      }
+      .panel {
+        border: 1px solid var(--line);
+        background: rgba(13, 29, 42, 0.92);
+        padding: clamp(20px, 4vw, 36px);
+        box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
+        margin-bottom: 18px;
+      }
+      h1 {
+        margin: 0 0 4px;
+        font-size: clamp(24px, 4vw, 40px);
+        font-weight: 800;
+      }
+      h2 {
+        margin: 0 0 10px;
+        font-size: 16px;
+        font-weight: 800;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      .muted {
+        color: var(--muted);
+        font-size: 13px;
+        line-height: 1.55;
+      }
+      .hero {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        flex-wrap: wrap;
+      }
+      .avatar {
+        width: 72px;
+        height: 72px;
+        border-radius: 50%;
+        object-fit: cover;
+        border: 2px solid var(--cyan);
+        background: #142738;
+      }
+      .who {
+        font-size: clamp(22px, 4vw, 34px);
+        font-weight: 800;
+      }
+      .sub {
+        color: var(--muted);
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+        gap: 12px;
+        margin-top: 18px;
+      }
+      .stat {
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 14px 16px;
+        background: rgba(255, 255, 255, 0.02);
+      }
+      .stat span {
+        display: block;
+        color: var(--muted);
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+      }
+      .stat strong {
+        display: block;
+        margin-top: 6px;
+        font-size: 26px;
+        font-weight: 800;
+        font-variant-numeric: tabular-nums;
+      }
+      .tier {
+        display: inline-block;
+        margin-left: 8px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        border: 1px solid var(--line);
+        vertical-align: middle;
+      }
+      .tier.grandmaster {
+        color: var(--gold);
+        border-color: rgba(255, 212, 121, 0.5);
+      }
+      .tier.diamond {
+        color: var(--cyan);
+        border-color: rgba(101, 219, 255, 0.5);
+      }
+      .tier.platinum {
+        color: var(--green);
+        border-color: rgba(121, 231, 173, 0.5);
+      }
+      .tier.gold {
+        color: var(--gold);
+        border-color: rgba(255, 212, 121, 0.35);
+      }
+      .tier.challenger {
+        color: var(--muted);
+      }
+      .chart-wrap {
+        position: relative;
+        margin-top: 8px;
+      }
+      .chart {
+        width: 100%;
+        height: auto;
+        display: block;
+      }
+      .chart .grid-line {
+        stroke: rgba(255, 255, 255, 0.06);
+        stroke-width: 1;
+      }
+      .chart .axis-label {
+        fill: var(--muted);
+        font-size: 10px;
+        font-family: "Manrope", sans-serif;
+      }
+      .chart .line {
+        fill: none;
+        stroke-width: 2.5;
+      }
+      .chart .dot {
+        stroke-width: 1.5;
+      }
+      .legend {
+        display: flex;
+        gap: 14px;
+        margin-top: 8px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .legend i {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        margin-right: 5px;
+      }
+      #status {
+        color: var(--muted);
+        margin: 12px 0 0;
+        min-height: 20px;
+      }
+      #status.error {
+        color: var(--red);
+      }
+      .empty {
+        color: var(--muted);
+        padding: 16px 0;
+      }
+      .back {
+        color: var(--cyan);
+        text-decoration: none;
+        font-weight: 700;
+        font-size: 13px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section class="panel" id="header-panel">
+        <a class="back" href="/stats/users.html">&larr; Users</a>
+        <div class="hero" style="margin-top: 12px">
+          <img id="avatar" class="avatar" alt="" />
+          <div>
+            <div class="who" id="name">Loading user...</div>
+            <div class="sub" id="channel"></div>
+          </div>
+        </div>
+        <div class="stats" id="summary"></div>
+        <p id="status">Loading user stats...</p>
+      </section>
+
+      <section class="panel">
+        <h2>Subscribers history (hourly)</h2>
+        <div class="chart-wrap" id="subs-chart"></div>
+        <div class="legend">
+          <span><i style="background: #65dbff"></i>Displayed subscribers</span>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Elo history (hourly)</h2>
+        <div class="chart-wrap" id="elo-chart"></div>
+        <div class="legend">
+          <span><i style="background: #79e7ad"></i>Elo</span>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Rank history (hourly, log scale)</h2>
+        <div class="chart-wrap" id="rank-chart"></div>
+        <div class="legend">
+          <span><i style="background: #ffd479"></i>Rank (#1 at top)</span>
+        </div>
+      </section>
+    </main>
+
+    <script src="/api-config.js"></script>
+    <script src="/stats/nav.js"></script>
+    <script>
+      const params = new URLSearchParams(location.search);
+      const statusEl = document.getElementById("status");
+
+      function esc(v) {
+        return String(v ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+      function fmt(n) {
+        const x = Number(n);
+        return Number.isFinite(x) ? Math.round(x).toLocaleString() : "0";
+      }
+      function tier(elo) {
+        if (elo >= 1450) return { label: "Grandmaster", cls: "grandmaster" };
+        if (elo >= 1320) return { label: "Diamond", cls: "diamond" };
+        if (elo >= 1220) return { label: "Platinum", cls: "platinum" };
+        if (elo >= 1120) return { label: "Gold", cls: "gold" };
+        return { label: "Challenger", cls: "challenger" };
+      }
+
+      // Draw a line chart as inline SVG. `scale` maps a value to a y position.
+      function drawChart(containerId, points, opts) {
+        const el = document.getElementById(containerId);
+        const width = 960,
+          height = 240,
+          padL = 54,
+          padR = 16,
+          padT = 14,
+          padB = 26;
+        const data = points.filter((p) => Number.isFinite(opts.value(p)));
+        if (data.length < 2) {
+          el.innerHTML =
+            '<div class="empty">Not enough history yet — the snapshot runs every hour.</div>';
+          return;
+        }
+        const values = data.map((p) => opts.value(p));
+        const minV = Math.min(...values);
+        const maxV = Math.max(...values);
+        const span = Math.max(maxV - minV, opts.minSpan || 1);
+
+        const x = (i) => padL + (i / (data.length - 1)) * (width - padL - padR);
+        const y = (v) =>
+          padT + (1 - (v - minV) / span) * (height - padT - padB);
+        const plotY = (v) =>
+          opts.invert
+            ? padT + ((v - minV) / span) * (height - padT - padB)
+            : y(v);
+
+        const path = data
+          .map(
+            (p, i) =>
+              `${i === 0 ? "M" : "L"}${x(i).toFixed(1)},${plotY(opts.value(p)).toFixed(1)}`,
+          )
+          .join(" ");
+
+        // Y grid labels (5 lines)
+        const grid = [];
+        for (let g = 0; g <= 4; g += 1) {
+          const gy = padT + (g / 4) * (height - padT - padB);
+          const v = opts.invert ? minV + (g / 4) * span : maxV - (g / 4) * span;
+          grid.push(
+            `<line class="grid-line" x1="${padL}" y1="${gy}" x2="${width - padR}" y2="${gy}"/>`,
+          );
+          grid.push(
+            `<text class="axis-label" x="${padL - 8}" y="${gy + 3}" text-anchor="end">${opts.format(v)}</text>`,
+          );
+        }
+        // X axis labels (first, mid, last)
+        const xLabels = [0, Math.floor((data.length - 1) / 2), data.length - 1]
+          .filter((v, i, a) => a.indexOf(v) === i)
+          .map(
+            (i) =>
+              `<text class="axis-label" x="${x(i)}" y="${height - 8}" text-anchor="middle">${opts.timeLabel(data[i].at)}</text>`,
+          )
+          .join("");
+
+        const dots = data
+          .map(
+            (p, i) =>
+              `<circle class="dot" cx="${x(i)}" cy="${plotY(opts.value(p)).toFixed(1)}" r="2.5" fill="${opts.color}"/>`,
+          )
+          .join("");
+        const last = `<circle cx="${x(data.length - 1)}" cy="${plotY(opts.value(data[data.length - 1])).toFixed(1)}" r="5" fill="${opts.color}"/>`;
+
+        el.innerHTML = `<svg class="chart" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="${esc(opts.aria)}">
+          ${grid.join("")}
+          <path class="line" d="${path}" stroke="${opts.color}"/>
+          ${dots}${last}${xLabels}
+        </svg>`;
+      }
+
+      function timeLabel(iso) {
+        const d = new Date(iso);
+        return Number.isNaN(d.getTime())
+          ? ""
+          : d.toLocaleString(undefined, {
+              month: "short",
+              day: "numeric",
+              hour: "2-digit",
+            });
+      }
+
+      async function load() {
+        try {
+          const id = params.get("channelId") || params.get("userId");
+          if (!id) {
+            statusEl.className = "error";
+            statusEl.textContent =
+              "Open this page with ?userId=USER_ID or ?channelId=CHANNEL_ID.";
+            return;
+          }
+          const query = params.get("channelId")
+            ? `channelId=${encodeURIComponent(params.get("channelId"))}`
+            : `userId=${encodeURIComponent(id)}`;
+          const response = await window.FYSC_FETCH("/api/elo/user?" + query, {
+            cache: "no-store",
+          });
+          const data = await response.json();
+          if (response.status === 404) {
+            statusEl.className = "error";
+            statusEl.textContent =
+              "No Elo history for this channel yet (snapshots run every hour).";
+            document.getElementById("name").textContent = "Unknown user";
+            return;
+          }
+          if (!response.ok)
+            throw new Error(
+              data.error || `User API returned HTTP ${response.status}`,
+            );
+
+          const latest = data.latest || {};
+          const history = data.history || [];
+          const t = tier(latest.elo || 0);
+
+          document.getElementById("name").innerHTML =
+            `${esc(data.name || data.channelId)}<span class="tier ${t.cls}">${t.label}</span>`;
+          document.getElementById("channel").textContent = data.channelId;
+          const avatar = document.getElementById("avatar");
+          avatar.src =
+            data.image ||
+            "data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=";
+          avatar.alt = `${data.name || "User"} avatar`;
+
+          document.getElementById("summary").innerHTML = `
+            <div class="stat"><span>Displayed subscribers</span><strong>${fmt(latest.subscribers)}</strong></div>
+            <div class="stat"><span>Elo rank</span><strong>#${latest.rank != null ? latest.rank : "—"}</strong></div>
+            <div class="stat"><span>Elo</span><strong>${Number(latest.elo ?? 0).toFixed(1)}</strong></div>
+            <div class="stat"><span>Elo &#177;</span><strong style="color:${(latest.eloDelta || 0) >= 0 ? "var(--green)" : "var(--red)"}">${(latest.eloDelta || 0) >= 0 ? "+" : ""}${Number(latest.eloDelta ?? 0).toFixed(1)}</strong></div>
+          `;
+
+          // Subscribers history (hourly) — normal (linear) graph.
+          drawChart("subs-chart", history, {
+            value: (p) => p.subscribers,
+            color: "#65dbff",
+            aria: "Subscriber history",
+            format: (v) => Math.round(v).toLocaleString(),
+            timeLabel,
+          });
+
+          // Elo history (hourly)
+          drawChart("elo-chart", history, {
+            value: (p) => p.elo,
+            color: "#79e7ad",
+            aria: "Elo history",
+            format: (v) => v.toFixed(0),
+            timeLabel,
+            minSpan: 10,
+          });
+
+          // Rank history (hourly) — log scale, rank 1 at the top (inverted axis).
+          drawChart("rank-chart", history, {
+            value: (p) => Math.log10(Math.max(p.rank, 1)),
+            color: "#ffd479",
+            invert: true,
+            aria: "Rank history (log scale)",
+            format: (v) => `#${Math.round(Math.pow(10, v))}`,
+            timeLabel,
+            minSpan: 0.1,
+          });
+
+          statusEl.className = "";
+          statusEl.textContent = `Updated ${latest.at ? new Date(latest.at).toLocaleString() : "—"} · ${history.length} hourly snapshots`;
+        } catch (error) {
+          statusEl.className = "error";
+          statusEl.textContent = error.message || "Failed to load user stats";
+        }
+      }
+
+      load();
+      setInterval(load, 60000);
+    </script>
+  </body>
+</html>

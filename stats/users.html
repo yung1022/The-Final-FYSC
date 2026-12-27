@@ -32,6 +32,7 @@
       .error { color:var(--red); }
       @media (max-width:600px) { header { align-items:flex-start; flex-direction:column; } .search-row { grid-template-columns:1fr; } .count { text-align:left; } .user { grid-template-columns:38px 44px minmax(0,1fr); } .avatar { width:44px; height:44px; } .subs { grid-column:3; font-size:16px; color:var(--muted); margin-top:-12px; margin-bottom:10px; } }
     </style>
+    <link rel="stylesheet" href="/stats/nav.css" />
   </head>
   <body>
     <main class="shell">
@@ -109,7 +110,21 @@
           subs.textContent = `${Math.round(displayed(entry)).toLocaleString()} subs`;
 
           button.append(rankEl, avatar, nameEl, subs);
-          return button;
+
+          const row = document.createElement('div');
+          row.className = 'user-row';
+          row.style.display = 'flex';
+          row.style.gap = '8px';
+          row.style.alignItems = 'center';
+          button.style.flex = '1';
+
+          const profileLink = document.createElement('a');
+          profileLink.href = `/stats/user.html${id ? `?userId=${encodeURIComponent(id)}` : ''}`;
+          profileLink.textContent = 'Profile';
+          profileLink.style.cssText = 'color:var(--cyan);font-weight:700;font-size:12px;text-decoration:none;border:1px solid var(--line);padding:8px 10px;border-radius:6px;white-space:nowrap';
+
+          row.append(button, profileLink);
+          return row;
         }));
       }
 
@@ -130,5 +145,6 @@
       load();
       setInterval(load, 10000);
     </script>
+      <script src="/stats/nav.js"></script>
   </body>
 </html>

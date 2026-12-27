@@ -50,6 +50,7 @@
       [hidden] { display:none !important; }
       @media (max-width:760px) { header { align-items:flex-start; flex-direction:column; } .layout { grid-template-columns:1fr; } }
     </style>
+    <link rel="stylesheet" href="/stats/nav.css" />
   </head>
   <body>
     <main class="shell">
@@ -305,5 +306,6 @@
       load();
       setInterval(() => { if (!busy) load(); }, 15000);
     </script>
+      <script src="/stats/nav.js"></script>
   </body>
 </html>

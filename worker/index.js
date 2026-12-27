@@ -47,7 +47,8 @@ function matchRoute(path) {
     ?? (/^\/api\/connect\/[^/]+$/.test(path) ? api(connect) : null)
     ?? (/^\/api\/yt\/post\/[^/]+$/.test(path) ? api(youtubePost) : null)
     ?? (/^\/api\/daily-fysc\/add\/[^/]+$/.test(path) ? api(dailyFysc) : null)
-    ?? (/^\/api\/daily-fysc\/post\/[^/]+$/.test(path) ? api(dailyFysc) : null);
+    ?? (/^\/api\/daily-fysc\/post\/[^/]+$/.test(path) ? api(dailyFysc) : null)
+    ?? (/^\/api\/elo\/user\/[^/]+$/.test(path) ? api(elo) : null);
 }
 
 async function applyBearerSession(request, env, path) {

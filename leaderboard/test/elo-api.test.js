@@ -268,3 +268,98 @@ test("gains endpoints return hourly and daily arrays", async () => {
   assert.ok(Array.isArray(gains.body.hourly));
   assert.ok(Array.isArray(gains.body.daily));
 });
+
+test("per-user endpoint returns displayed subs, rank, rank/subs/elo hourly history", async () => {
+  const originalFetch = global.fetch;
+  const originalDbUrl = process.env.FIREBASE_DB_URL;
+  process.env.FIREBASE_DB_URL = "https://elo-user-test.example";
+  global.fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith("/leaderboard.json")) {
+      return {
+        ok: true,
+        json: async () => ({
+          a: { userId: "discord-a", ytid: "UC_A", name: "Alpha", image: "https://cdn.discordapp.com/a.png", subscribers: 1000 },
+          b: { userId: "discord-b", ytid: "UC_B", name: "Beta", subscribers: 2000 },
+        }),
+      };
+    }
+    return { ok: false, status: 404 };
+  };
+
+  const env = { DB: createFakeD1() };
+  try {
+    await eloHandler.snapshotFromLeaderboard(env, new Date("2026-01-01T13:00:00.000Z"));
+    // After first snapshot mutate B's subscribers so the 14:00 snapshot differs.
+    global.fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith("/leaderboard.json")) {
+        return {
+          ok: true,
+          json: async () => ({
+            a: { userId: "discord-a", ytid: "UC_A", name: "Alpha", image: "https://cdn.discordapp.com/a.png", subscribers: 1000 },
+            b: { userId: "discord-b", ytid: "UC_B", name: "Beta", subscribers: 3500 },
+          }),
+        };
+      }
+      return { ok: false, status: 404 };
+    };
+    await eloHandler.snapshotFromLeaderboard(env, new Date("2026-01-01T14:00:00.000Z"));
+
+    const res = await callHandler({ method: "GET", url: "/api/elo/user?channelId=UC_A" }, env);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.found, true);
+    assert.equal(res.body.name, "Alpha");
+    assert.equal(res.body.image, "https://cdn.discordapp.com/a.png");
+    assert.equal(res.body.latest.subscribers, 1000);
+    assert.equal(typeof res.body.latest.rank, "number");
+    assert.equal(typeof res.body.latest.elo, "number");
+    assert.equal(res.body.history.length, 2);
+    for (const p of res.body.history) {
+      assert.ok(p.at && typeof p.subscribers === "number" && typeof p.elo === "number" && typeof p.rank === "number");
+    }
+
+    // Also resolvable via /api/elo/user/UC_A
+    const res2 = await callHandler({ method: "GET", url: "/api/elo/user/UC_A" }, env);
+    assert.equal(res2.statusCode, 200);
+    assert.equal(res2.body.channelId, "UC_A");
+
+    // Unknown channel -> 404
+    const missing = await callHandler({ method: "GET", url: "/api/elo/user/NOPE" }, env);
+    assert.equal(missing.statusCode, 404);
+  } finally {
+    global.fetch = originalFetch;
+    if (originalDbUrl === undefined) delete process.env.FIREBASE_DB_URL;
+    else process.env.FIREBASE_DB_URL = originalDbUrl;
+  }
+});
+
+test("per-user endpoint accepts a Discord userId and resolves to its channel id", async () => {
+  const originalFetch = global.fetch;
+  const originalDbUrl = process.env.FIREBASE_DB_URL;
+  process.env.FIREBASE_DB_URL = "https://elo-user-test.example";
+  global.fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith("/leaderboard.json")) {
+      return {
+        ok: true,
+        json: async () => ({
+          a: { userId: "discord-a", ytid: "UC_A", name: "Alpha", subscribers: 1000 },
+        }),
+      };
+    }
+    return { ok: false, status: 404 };
+  };
+  const env = { DB: createFakeD1() };
+  try {
+    await eloHandler.snapshotFromLeaderboard(env, new Date("2026-01-01T13:00:00.000Z"));
+    const res = await callHandler({ method: "GET", url: "/api/elo/user?userId=discord-a" }, env);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.channelId, "UC_A");
+    assert.equal(res.body.found, true);
+  } finally {
+    global.fetch = originalFetch;
+    if (originalDbUrl === undefined) delete process.env.FIREBASE_DB_URL;
+    else process.env.FIREBASE_DB_URL = originalDbUrl;
+  }
+});

@@ -1,0 +1,101 @@
+/* Shared collapsible left navigation for all FYSC pages. */
+:root {
+  --nav-width: 220px;
+}
+
+#fysc-sidebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: var(--nav-width);
+  background: #0b1823;
+  border-right: 1px solid var(--line, #1d3447);
+  padding: 18px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  z-index: 1000;
+  overflow-y: auto;
+  transform: translateX(0);
+  transition: transform 0.2s ease;
+  font-family: "Manrope", system-ui, sans-serif;
+}
+#fysc-sidebar.is-hidden {
+  transform: translateX(calc(-1 * var(--nav-width)));
+}
+#fysc-sidebar .fysc-brand {
+  color: var(--ink, #f4f9fc);
+  font-weight: 800;
+  font-size: 15px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 6px 8px 12px;
+  border-bottom: 1px solid var(--line, #1d3447);
+  margin-bottom: 8px;
+}
+#fysc-sidebar a {
+  color: var(--ink, #f4f9fc);
+  text-decoration: none;
+  padding: 9px 10px;
+  border-radius: 8px;
+  font-weight: 700;
+  font-size: 13px;
+  border: 1px solid transparent;
+  display: block;
+}
+#fysc-sidebar a:hover {
+  background: rgba(95, 212, 255, 0.08);
+}
+#fysc-sidebar a.is-current {
+  color: var(--cyan, #65dbff);
+  border-color: rgba(101, 219, 255, 0.45);
+  background: rgba(101, 219, 255, 0.08);
+}
+
+#fysc-sidebar-toggle {
+  position: fixed;
+  top: 14px;
+  left: 14px;
+  z-index: 1001;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  border: 1px solid var(--line, #1d3447);
+  background: #0b1823;
+  color: var(--ink, #f4f9fc);
+  font-size: 18px;
+  font-weight: 800;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: left 0.2s ease;
+}
+#fysc-sidebar-toggle.is-shifted {
+  left: calc(var(--nav-width) + 14px);
+}
+
+/* Push page content to the right when the sidebar is visible. */
+body.fysc-has-sidebar {
+  transition: padding-left 0.2s ease;
+  padding-left: var(--nav-width);
+}
+body.fysc-has-sidebar.fysc-sidebar-hidden {
+  padding-left: 0;
+}
+/* Add breathing room for the fixed toggle button. */
+body.fysc-has-sidebar main,
+body.fysc-has-sidebar .shell,
+body.fysc-has-sidebar .panel:first-of-type {
+  padding-top: 56px;
+}
+body.fysc-has-sidebar nav {
+  /* legacy top navs are hidden once the sidebar exists */
+  display: none !important;
+}
+@media (max-width: 760px) {
+  :root {
+    --nav-width: 190px;
+  }
+}

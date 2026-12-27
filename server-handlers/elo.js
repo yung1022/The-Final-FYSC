@@ -150,6 +150,54 @@ module.exports = async function handler(req, res) {
       return;
     }
 
+    // Per-user public stats: displayed subscribers, rank, rank history,
+    // subscriber history (hourly), elo and elo history (hourly).
+    const userMatch = /^\/api\/elo\/user\/([^/]+)$/.exec(pathname);
+    if (pathname === "/api/elo/user" || userMatch) {
+      const queryId = decodeURIComponent(
+        userMatch
+          ? userMatch[1]
+          : url.searchParams.get("channelId") ||
+            url.searchParams.get("userId") ||
+            "",
+      ).trim();
+      if (!queryId) {
+        sendJson(res, 400, { error: "channelId or userId is required" });
+        return;
+      }
+      // The chain may be keyed by the YouTube channel id; the stats panel
+      // links use the Discord userId. Try the given id, then fall back to the
+      // channel id stored for that Discord user on the main leaderboard.
+      let user = await store.getUserEloData(req.env, queryId);
+      if (!user.found) {
+        try {
+          const entries = await leaderboard.readEntries();
+          const match = entries.find(
+            (entry) => String(entry?.userId ?? "") === queryId,
+          );
+          const alt = match
+            ? String(
+                match.ytid ?? match.youtubeChannelId ?? match.channelId ?? "",
+              ).trim()
+            : "";
+          if (alt && alt !== queryId) {
+            user = await store.getUserEloData(req.env, alt);
+          }
+        } catch (_) {
+          // ignore lookup failure; respond 404 below
+        }
+      }
+      if (!user.found) {
+        sendJson(res, 404, {
+          error: "Channel not found in Elo history",
+          ...user,
+        });
+        return;
+      }
+      sendJson(res, 200, user);
+      return;
+    }
+
     sendJson(res, 404, { error: "Not found" });
   } catch (error) {
     sendJson(res, error.statusCode || 500, {

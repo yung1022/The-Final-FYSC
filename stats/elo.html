@@ -208,6 +208,7 @@
         padding: 18px 0;
       }
     </style>
+    <link rel="stylesheet" href="/stats/nav.css" />
   </head>
   <body>
     <main>
@@ -311,7 +312,9 @@
                 <tr>
                   <td><span class="rank ${e.rank <= 3 ? "top" : ""}">${e.rank}</span></td>
                   <td>
-                    <div class="who">${avatar}<span class="name">${esc(e.name || e.channelId)}</span><span class="tier ${t.cls}">${t.label}</span></div>
+                    <a href="/stats/user.html?channelId=${encodeURIComponent(e.channelId)}" style="text-decoration:none;color:inherit">
+                      <div class="who">${avatar}<span class="name">${esc(e.name || e.channelId)}</span><span class="tier ${t.cls}">${t.label}</span></div>
+                    </a>
                   </td>
                   <td class="num">${Number(e.elo).toFixed(1)}</td>
                   <td class="num"><span class="delta ${deltaCls}">${fmtSigned(e.eloDelta)}</span></td>
@@ -334,5 +337,6 @@
       load();
       setInterval(load, 60000);
     </script>
+      <script src="/stats/nav.js"></script>
   </body>
 </html>
