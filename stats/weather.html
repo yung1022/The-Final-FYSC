@@ -13,6 +13,11 @@
       body { margin:0; min-height:100vh; background:radial-gradient(ellipse at 70% 0,#294850 0,#10232c 32%,#08141b 78%); color:var(--ink); font-family:"Manrope",sans-serif; }
       .shell { width:min(1120px,calc(100% - 32px)); margin:auto; padding:32px 0 52px; }
       header { display:flex; justify-content:space-between; align-items:flex-end; gap:20px; margin-bottom:22px; }
+      .header-actions { display:grid; justify-items:end; gap:10px; }
+      .account-badge { padding:8px 12px; border:1px solid var(--line); border-radius:7px; background:rgba(16,35,44,.9); color:var(--muted); font-size:12px; text-align:right; }
+      .account-badge.connected { border-color:rgba(154,226,193,.55); color:var(--green); }
+      .account-name { display:block; color:var(--ink); font-size:13px; font-weight:800; }
+      .account-id { display:block; margin-top:2px; font-size:10px; }
       .eyebrow { color:var(--cyan); font-size:11px; font-weight:800; letter-spacing:.14em; text-transform:uppercase; }
       h1 { margin:6px 0 0; font-size:clamp(34px,6vw,62px); line-height:.98; text-transform:uppercase; }
       nav { display:flex; flex-wrap:wrap; gap:8px; }
@@ -38,8 +43,12 @@
       .section-head { display:flex; justify-content:space-between; align-items:baseline; gap:12px; margin:30px 0 12px; }
       h2 { margin:0; font-size:20px; }
       .forecast-note { color:var(--muted); font-size:11px; }
-      .hourly-chart { position:relative; height:280px; border:1px solid var(--line); background:rgba(16,35,44,.78); }
-      #temperature-chart { display:block; width:100%; height:100%; touch-action:pan-y; }
+      .hourly-chart { position:relative; height:280px; border:1px solid var(--line); background:rgba(16,35,44,.78); overflow-x:auto; overflow-y:hidden; cursor:grab; }
+      .hourly-chart.dragging { cursor:grabbing; }
+      .hourly-chart::-webkit-scrollbar { height:8px; }
+      .hourly-chart::-webkit-scrollbar-thumb { background:var(--line); border-radius:4px; }
+      .hourly-chart-inner { position:relative; height:100%; min-width:100%; }
+      #temperature-chart { display:block; height:100%; touch-action:auto; user-select:none; }
       .chart-tooltip { position:absolute; z-index:2; display:none; max-width:260px; padding:8px 10px; border:1px solid var(--line); border-radius:5px; background:#08141b; color:var(--ink); font-size:11px; line-height:1.5; pointer-events:none; white-space:nowrap; }
       .chart-summary { color:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; }
       .forecast { display:grid; grid-template-columns:repeat(9,minmax(102px,1fr)); gap:8px; overflow-x:auto; padding-bottom:8px; }
@@ -51,8 +60,48 @@
       .day-temp { margin-top:8px; font-size:23px; font-weight:700; font-variant-numeric:tabular-nums; }
       .day-meta { margin-top:7px; color:var(--muted); font-size:10px; line-height:1.65; }
       .empty { color:var(--muted); padding:18px 0; }
+      .imminent-change { grid-column:1 / -1; display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:10px 14px; border:1px solid var(--line); border-radius:8px; background:rgba(16,35,44,.78); }
+      .imminent-change[hidden] { display:none; }
+      .imminent-from { color:var(--muted); }
+      .imminent-arrow { font-size:20px; font-weight:800; }
+      .imminent-icon { width:30px; height:30px; object-fit:contain; }
+      .imminent-to { font-weight:700; }
+      .imminent-note { color:var(--muted); font-size:12px; margin-left:auto; }
+      .summary { margin:0; line-height:1.65; font-size:15px; max-width:70em; }
+      .prob-chart-block { margin-bottom:18px; }
+      .prob-chart-title { margin:0 0 6px; font-size:13px; font-weight:700; color:var(--muted); }
+      .prob-chart-wrap { border:1px solid var(--line); background:rgba(16,35,44,.78); border-radius:6px; overflow-x:auto; }
+      .prob-chart-wrap canvas { display:block; width:100%; min-width:720px; height:220px; }
+      .probability-legend { display:flex; align-items:center; gap:8px; margin-top:6px; color:var(--muted); font-size:11px; flex-wrap:wrap; }
+      .legend-scale { width:160px; height:12px; border-radius:3px; background:linear-gradient(90deg,#1e4bd8 0 10%,#2874df 10% 20%,#3f8fe0 20% 30%,#43b8d0 30% 40%,#57c9a8 40% 50%,#ffd94a 50% 60%,#f6b33c 60% 70%,#f08c2e 70% 80%,#d8352a 80% 90%,#8e1fb0 90% 100%); }
+      .map-and-satellite { display:grid; grid-template-columns:minmax(280px,.82fr) minmax(0,1.18fr); gap:20px; align-items:start; }
+      .map-and-satellite > * { min-width:0; width:100%; }
+      .territory-map { position:relative; width:100%; min-width:0; aspect-ratio:4/3; align-self:start; border:1px solid var(--line); border-radius:8px; background:linear-gradient(160deg,#123244,#0b1c28); overflow:hidden; }
+      .area-picker { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:8px; margin-top:-4px; }
+      .area-option { max-width:100%; padding:8px 12px; border:1px solid var(--line); border-radius:999px; background:#10232c; color:var(--ink); font:600 12px "Manrope",sans-serif; cursor:pointer; }
+      .area-option:hover { border-color:var(--cyan); }
+      .area-option.selected { border-color:var(--cyan); background:rgba(119,220,232,.18); color:var(--cyan); }
+      .area-option[aria-pressed="true"]::before { content:"✓ "; }
+      @media (max-width:900px) { .map-and-satellite { grid-template-columns:minmax(0,1fr); } .area-picker { grid-column:auto; margin-top:0; } }
+      .territory-blob { position:absolute; border-radius:50%; border:2px solid rgba(163,184,197,.5); background:rgba(119,220,232,.08); cursor:pointer; transition:background .2s ease; padding:0; color:inherit; font:inherit; }
+      .territory-blob:hover { background:rgba(119,220,232,.2); }
+      .territory-blob.selected { border-color:#77dce8; background:rgba(119,220,232,.28); }
+      .territory-blob .blob-label { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); font-size:9px; pointer-events:none; white-space:nowrap; }
+      .satellite-panel { min-width:0; align-self:start; border:1px solid var(--line); border-radius:8px; background:rgba(16,35,44,.78); padding:12px; }
+      .satellite-head { display:flex; justify-content:space-between; align-items:baseline; gap:10px; margin-bottom:8px; }
+      #satellite-title { font-weight:700; }
+      .satellite-canvas { width:100%; aspect-ratio:16/9; display:block; border-radius:6px; }
+      .satellite-caption { margin-top:6px; color:var(--muted); font-size:11px; }
+      .residence-button { margin-top:10px; padding:8px 14px; border:1px solid #77dce8; border-radius:6px; background:rgba(119,220,232,.12); color:inherit; font:inherit; font-weight:700; cursor:pointer; }
+      .residence-button:hover { background:rgba(119,220,232,.22); }
+      .residence-button:disabled { opacity:.5; cursor:not-allowed; }
+      .residence-status { margin-top:6px; color:var(--muted); font-size:11px; }
+      .forecast.extended { grid-template-columns:repeat(5, minmax(130px,1fr)); }
+      @media (max-width:760px) { .forecast.extended { grid-template-columns:repeat(2,1fr); } }
       @media (max-width:760px) {
         header { align-items:flex-start; flex-direction:column; }
+        .header-actions { justify-items:start; width:100%; }
+        .account-badge { text-align:left; }
         .toolbar { align-items:flex-start; flex-direction:column; }
         .current { grid-template-columns:1fr 1fr; }
         .current-main { grid-column:1 / -1; }
@@ -66,7 +115,10 @@
     <main class="shell">
       <header>
         <div><span class="eyebrow">Live nation conditions</span><h1>Weather</h1></div>
-        <nav><a href="/stats">Stats</a><a href="/stats/nationality.html">Nationalities</a><a href="/stats/battles.html">Battles</a><a href="/stats/global.html">Global</a></nav>
+        <div class="header-actions">
+          <div id="account-badge" class="account-badge" role="status" aria-live="polite">Checking Discord connection…</div>
+          <nav><a id="weather-login" href="#">Connect Discord</a><a href="/stats">Stats</a><a href="/stats/nationality.html">Nationalities</a><a href="/stats/battles.html">Battles</a><a href="/stats/global.html">Global</a></nav>
+        </div>
       </header>
 
       <div class="toolbar">
@@ -74,11 +126,33 @@
         <span id="status" class="status">Loading nation weather...</span>
       </div>
 
+      <section id="territory-map-section">
+        <div class="section-head"><h2>Map · choose an area</h2><span class="forecast-note">Each area has its own live conditions and satellite view</span></div>
+        <div class="map-and-satellite">
+          <div id="territory-map" class="territory-map" role="listbox" aria-label="Territory map"></div>
+          <div class="satellite-panel">
+            <div class="satellite-head"><span id="satellite-title">Satellite</span><span id="satellite-time" class="forecast-note"></span></div>
+            <canvas id="satellite-canvas" class="satellite-canvas" aria-label="Simulated satellite image of the selected territory"></canvas>
+            <div id="satellite-caption" class="satellite-caption"></div>
+            <button id="set-residence" type="button" class="residence-button">Set as residence</button>
+            <div id="residence-status" class="residence-status"></div>
+          </div>
+          <div id="area-picker" class="area-picker" role="group" aria-label="Choose an area"></div>
+        </div>
+      </section>
+
       <section id="current" class="current" hidden>
         <div class="current-main"><img id="current-icon" class="current-icon" alt="" /><div class="current-copy"><span class="eyebrow">Current conditions</span><div id="condition" class="condition"></div><div id="location" class="location"></div></div></div>
         <div><span class="metric-label">Temperature</span><div id="temperature" class="temp"></div></div>
         <div><span class="metric-label">Wind</span><div id="wind" class="metric-value"></div></div>
         <div><span class="metric-label">Humidity</span><div id="humidity" class="metric-value"></div></div>
+        <div id="imminent-change" class="imminent-change" hidden>
+          <span id="imminent-from" class="imminent-from"></span>
+          <span class="imminent-arrow" aria-hidden="true">→</span>
+          <img id="imminent-icon" class="imminent-icon" alt="" />
+          <span id="imminent-to" class="imminent-to"></span>
+          <span id="imminent-note" class="imminent-note"></span>
+        </div>
       </section>
 
       <section id="alerts-section" hidden>
@@ -86,11 +160,18 @@
         <div id="alerts" class="alerts"></div>
       </section>
 
+      <section id="summary-section" hidden>
+        <div class="section-head"><h2>Weather summary</h2><span id="summary-note" class="forecast-note">Bulletin issued by the simulated observatory</span></div>
+        <p id="summary" class="summary"></p>
+      </section>
+
       <section>
         <div class="section-head"><h2>Hourly temperature</h2><span id="hourly-summary" class="chart-summary"></span></div>
         <div id="hourly-chart-wrap" class="hourly-chart">
-          <canvas id="temperature-chart" aria-label="Nine-day hourly temperature forecast in UTC"></canvas>
-          <div id="chart-tooltip" class="chart-tooltip" role="status"></div>
+          <div id="hourly-chart-inner" class="hourly-chart-inner">
+            <canvas id="temperature-chart" aria-label="Nine-day hourly temperature forecast in UTC"></canvas>
+            <div id="chart-tooltip" class="chart-tooltip" role="status"></div>
+          </div>
         </div>
       </section>
 
@@ -98,9 +179,33 @@
         <div class="section-head"><h2>Nine-day forecast</h2><span id="confidence-note" class="forecast-note">Forecast confidence decreases with lead time</span></div>
         <div id="forecast" class="forecast"><div class="empty">Loading forecast...</div></div>
       </section>
+
+      <section id="rain-probability-section" hidden>
+        <div class="section-head"><h2>Extended outlook · probability forecast</h2><span class="forecast-note">Probability of maximum / minimum temperature (%) · next 14 days</span></div>
+        <div class="prob-chart-block">
+          <h3 class="prob-chart-title">Probability Forecast of Maximum Temperature</h3>
+          <div class="prob-chart-wrap"><canvas id="prob-max-chart" aria-label="Probability forecast of maximum temperature, next 14 days"></canvas></div>
+        </div>
+        <div class="prob-chart-block">
+          <h3 class="prob-chart-title">Probability Forecast of Minimum Temperature</h3>
+          <div class="prob-chart-wrap"><canvas id="prob-min-chart" aria-label="Probability forecast of minimum temperature, next 14 days"></canvas></div>
+        </div>
+        <div class="probability-legend">
+          <span>Lower</span>
+          <span class="legend-scale"></span>
+          <span>Higher</span>
+          <span style="margin-left:18px">—</span> climatological mean
+          <span style="margin-left:14px">- -</span> 85th / 15th percentile
+        </div>
+      </section>
+
+      <section id="extended-section" hidden></section>
     </main>
 
+    <script src="/api-config.js"></script>
     <script>
+      const apiFetch = (path, options) => window.FYSC_FETCH(path, options);
+      document.getElementById('weather-login').href = window.FYSC_API_URL('/api/discord/login?returnTo=' + encodeURIComponent('/stats/weather.html'));
       const params = new URLSearchParams(location.search);
       const select = document.getElementById('nation-select');
       const statusEl = document.getElementById('status');
@@ -109,12 +214,39 @@
       let selectedNationId = params.get('nationId') || '';
       let isInitialLoad = true;
       let hourlyPoints = [];
+      let territories = [];
+      let selectedTerritoryId = '';
+
+      function validDate(value) {
+        if (value == null || value === '') return null;
+        const date = new Date(value);
+        return Number.isNaN(date.getTime()) ? null : date;
+      }
+
+      function formatTime(value) {
+        const date = validDate(value);
+        return date ? date.toLocaleTimeString() : 'time unavailable';
+      }
+
+      function formatDate(value, options) {
+        const date = validDate(value);
+        return date ? date.toLocaleDateString(undefined, options) : '—';
+      }
+
+      function forecastDate(day) {
+        const date = validDate(day.date);
+        if (date) return date;
+        const dayOffset = Number(day.dayOffset);
+        if (!Number.isInteger(dayOffset) || dayOffset < 0) return null;
+        const today = new Date();
+        return new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + dayOffset, 12));
+      }
 
       function setText(id, value) { document.getElementById(id).textContent = value; }
 
       function fallbackIconUrl(condition, rainIntensity, period) {
         const rainCodes = { light:62, moderate:63, heavy:64 };
-        const conditionCodes = { sunny:period === 'night' ? 51 : 50, cloudy:period === 'night' ? 61 : 60, snow:83, thunderstorm:65, blizzard:83, heatwave:80 };
+        const conditionCodes = { sunny:period === 'night' ? 51 : 50, partlyCloudy:51, cloudy:period === 'night' ? 76 : 60, snow:83, thunderstorm:65, blizzard:83, heatwave:90 };
         const code = condition === 'rain' ? rainCodes[rainIntensity] || 62 : conditionCodes[condition] || 60;
         return `https://www.hko.gov.hk/images/HKOWxIconOutline/pic${code}.png`;
       }
@@ -123,6 +255,403 @@
         image.src = weather.iconUrl || fallbackIconUrl(weather.condition, weather.rainIntensity, weather.period);
         image.alt = `${weather.label} weather`;
         image.addEventListener('error', () => { image.hidden = true; }, { once:true });
+      }
+
+      // "Huge change soon" banner: when the backend flags a big condition jump
+      // arriving within the hour at high confidence, show a from → to arrow.
+      function renderImminentChange(change) {
+        const banner = document.getElementById('imminent-change');
+        if (!change) { banner.hidden = true; return; }
+        const icon = document.getElementById('imminent-icon');
+        icon.hidden = false;
+        icon.src = change.toIconUrl || fallbackIconUrl(change.toCondition, null, 'day');
+        icon.alt = `${change.toLabel} weather`;
+        icon.addEventListener('error', () => { icon.hidden = true; }, { once:true });
+        setText('imminent-from', change.fromLabel);
+        setText('imminent-to', change.toLabel);
+        setText('imminent-note', `within ${change.leadMinutes} min · ${change.confidencePct}% confident`);
+        banner.hidden = false;
+      }
+
+      // Ten discrete HKO-style probability colors; spatial interpolation is
+      // handled separately so contour shapes stay smooth without blending hues.
+      const probabilityColors = [
+        '#1e4bd8', '#2874df', '#3f8fe0', '#43b8d0', '#57c9a8',
+        '#ffd94a', '#f6b33c', '#f08c2e', '#d8352a', '#8e1fb0',
+      ];
+      function probabilityPalette(pct, maxPct) {
+        const t = maxPct <= 0 ? 0 : Math.max(0, Math.min(1, pct / maxPct));
+        return probabilityColors[Math.min(probabilityColors.length - 1, Math.floor(t * probabilityColors.length))];
+      }
+
+      // HKO Extended Outlook contour chart: for each of the 14 days, a
+      // vertical strip of 1°C bins tinted by the probability of that
+      // temperature (blue → purple), with the climatological mean drawn as a
+      // solid line and the 85th/15th percentiles dashed, like the screenshot.
+      function drawProbabilityChart(canvasId, series) {
+        const canvas = document.getElementById(canvasId);
+        const context = canvas.getContext('2d');
+        if (!context || !series.length) return;
+        const cssWidth = Math.max(canvas.parentElement.clientWidth || 0, 720);
+        const bounds = canvas.getBoundingClientRect();
+        const height = bounds.height || 220;
+        const ratio = window.devicePixelRatio || 1;
+        canvas.width = Math.round(cssWidth * ratio);
+        canvas.height = Math.round(height * ratio);
+        context.setTransform(ratio, 0, 0, ratio, 0, 0);
+
+        const pad = { top: 10, right: 16, bottom: 40, left: 44 };
+        const plotWidth = cssWidth - pad.left - pad.right;
+        const plotHeight = height - pad.top - pad.bottom;
+        const columnWidth = plotWidth / series.length;
+
+        // Global temperature axis across all days.
+        let low = Infinity, high = -Infinity, maxPct = 0;
+        for (const day of series) {
+          for (const bin of day.distribution) {
+            low = Math.min(low, bin.tempC);
+            high = Math.max(high, bin.tempC);
+            maxPct = Math.max(maxPct, bin.probabilityPct);
+          }
+        }
+        low = Math.floor(low); high = Math.ceil(high);
+        const yAt = (temp) => pad.top + ((high - temp) / Math.max(1, high - low)) * plotHeight;
+
+        context.clearRect(0, 0, cssWidth, height);
+        context.font = '10px Manrope, sans-serif';
+        context.textBaseline = 'middle';
+
+        // Temperature gridlines + axis labels.
+        const step = (high - low) > 14 ? 5 : 2;
+        for (let temp = Math.ceil(low / step) * step; temp <= high; temp += step) {
+          const y = yAt(temp);
+          context.strokeStyle = 'rgba(163,184,197,.14)';
+          context.beginPath(); context.moveTo(pad.left, y); context.lineTo(cssWidth - pad.right, y); context.stroke();
+          context.fillStyle = '#a3b8c5'; context.textAlign = 'right';
+          context.fillText(`${temp}°`, pad.left - 6, y);
+        }
+
+        // Smoothly interpolate probability between days and temperature bins,
+        // then quantize the result to the chart's ten discrete palette colors.
+        const heatWidth = Math.max(1, Math.ceil(plotWidth * ratio));
+        const heatHeight = Math.max(1, Math.ceil(plotHeight * ratio));
+        const heat = context.createImageData(heatWidth, heatHeight);
+        const colorTable = probabilityColors.map((hex) => [1, 3, 5].map((offset) => parseInt(hex.slice(offset, offset + 2), 16)));
+        const sampleDistribution = (distribution, temp) => {
+          const position = temp - distribution[0].tempC;
+          const lowerIndex = Math.max(0, Math.min(distribution.length - 1, Math.floor(position)));
+          const upperIndex = Math.min(distribution.length - 1, lowerIndex + 1);
+          const fraction = Math.max(0, Math.min(1, position - lowerIndex));
+          return distribution[lowerIndex].probabilityPct * (1 - fraction) +
+            distribution[upperIndex].probabilityPct * fraction;
+        };
+        for (let py = 0; py < heatHeight; py += 1) {
+          const temp = high - ((py + 0.5) / heatHeight) * (high - low);
+          const dailyValues = series.map((day) => sampleDistribution(day.distribution, temp));
+          for (let px = 0; px < heatWidth; px += 1) {
+            const dayPosition = ((px + 0.5) / heatWidth) * (series.length - 1);
+            const firstDay = Math.floor(dayPosition);
+            const secondDay = Math.min(series.length - 1, firstDay + 1);
+            const dayFraction = dayPosition - firstDay;
+            const probability = dailyValues[firstDay] * (1 - dayFraction) + dailyValues[secondDay] * dayFraction;
+            const normalized = maxPct > 0 ? Math.max(0, Math.min(1, probability / maxPct)) : 0;
+            const color = colorTable[Math.min(colorTable.length - 1, Math.floor(normalized * colorTable.length))];
+            const pixel = (py * heatWidth + px) * 4;
+            heat.data[pixel] = color[0];
+            heat.data[pixel + 1] = color[1];
+            heat.data[pixel + 2] = color[2];
+            // Keep the palette vivid; fade only values below the old 1% cutoff.
+            heat.data[pixel + 3] = probability < 1 ? 0 : 255;
+          }
+        }
+        context.putImageData(heat, Math.round(pad.left * ratio), Math.round(pad.top * ratio));
+
+        // Draw a softened curve through the daily probability estimates instead
+        // of connecting each day with sharp, pointy line segments.
+        const line = (selector, style, width, dash) => {
+          const points = series.map((day, dayIndex) => ({
+            x: pad.left + (dayIndex + 0.5) * columnWidth,
+            y: yAt(selector(day)),
+          }));
+          context.beginPath();
+          context.moveTo(points[0].x, points[0].y);
+          if (points.length === 2) {
+            context.lineTo(points[1].x, points[1].y);
+          } else {
+            for (let index = 1; index < points.length - 1; index += 1) {
+              const point = points[index];
+              const next = points[index + 1];
+              const midX = (point.x + next.x) / 2;
+              const midY = (point.y + next.y) / 2;
+              context.quadraticCurveTo(point.x, point.y, midX, midY);
+            }
+            const last = points[points.length - 1];
+            context.lineTo(last.x, last.y);
+          }
+          context.setLineDash(dash || []);
+          context.strokeStyle = style;
+          context.lineWidth = width;
+          context.lineJoin = 'round';
+          context.lineCap = 'round';
+          context.stroke();
+          context.setLineDash([]);
+        };
+        line((day) => day.meanC, '#101c26', 2);
+        line((day) => day.percentile85C, 'rgba(16,28,38,.75)', 1.5, [5, 4]);
+        line((day) => day.percentile15C, 'rgba(16,28,38,.75)', 1.5, [5, 4]);
+
+        // Day/month axis; Sundays in red like HKO's charts.
+        series.forEach((day, dayIndex) => {
+          const x = pad.left + (dayIndex + 0.5) * columnWidth;
+          const date = forecastDate(day);
+          const isSunday = date && date.getUTCDay() === 0;
+          context.fillStyle = isSunday ? '#e57373' : '#a3b8c5';
+          context.textAlign = 'center';
+          context.fillText(date ? String(date.getUTCDate()) : '—', x, height - pad.bottom + 10);
+          if (!date || date.getUTCDate() === 1 || dayIndex === 0) {
+            context.fillText(date ? date.toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' }) : '—', x, height - pad.bottom + 24);
+          }
+        });
+      }
+
+      function renderProbabilityCharts(probability) {
+        const section = document.getElementById('rain-probability-section');
+        if (!probability || !probability.maximum || !probability.maximum.length) { section.hidden = true; return; }
+        section.hidden = false;
+        drawProbabilityChart('prob-max-chart', probability.maximum);
+        drawProbabilityChart('prob-min-chart', probability.minimum);
+      }
+
+      // Territory selector map: blobs positioned by the backend's normalised
+      // coordinates, sized by radius; picking one switches the live reading.
+      function renderTerritoryMap(territoryList, selectedId) {
+        const map = document.getElementById('territory-map');
+        map.replaceChildren(...territoryList.map((territory) => {
+          const blob = document.createElement('button');
+          blob.type = 'button';
+          blob.className = `territory-blob${territory.id === selectedId ? ' selected' : ''}`;
+          blob.setAttribute('role', 'option');
+          blob.setAttribute('aria-selected', territory.id === selectedId ? 'true' : 'false');
+          blob.style.left = `${territory.x * 100}%`;
+          blob.style.top = `${territory.y * 100}%`;
+          blob.style.width = `${territory.radius * 2 * 100}%`;
+          blob.style.aspectRatio = '1';
+          blob.style.transform = 'translate(-50%,-50%)';
+          const label = document.createElement('span');
+          label.className = 'blob-label';
+          label.textContent = territory.name;
+          blob.append(label);
+          blob.addEventListener('click', () => selectTerritory(territory.id));
+          blob.title = territory.name;
+          return blob;
+        }));
+        const picker = document.getElementById('area-picker');
+        picker.replaceChildren(...territoryList.map((territory) => {
+          const option = document.createElement('button');
+          option.type = 'button';
+          option.className = `area-option${territory.id === selectedId ? ' selected' : ''}`;
+          option.setAttribute('aria-pressed', territory.id === selectedId ? 'true' : 'false');
+          option.textContent = territory.name;
+          option.addEventListener('click', () => selectTerritory(territory.id));
+          return option;
+        }));
+      }
+
+      function selectTerritory(territoryId) {
+        selectedTerritoryId = territoryId;
+        renderTerritoryView(territories);
+      }
+
+      // Satellite image renderer: draws the synthetic frame so clouds, rain
+      // bands and storm cores line up with the reported current weather.
+      function drawSatellite(frame, current) {
+        const canvas = document.getElementById('satellite-canvas');
+        const context = canvas.getContext('2d');
+        const bounds = canvas.getBoundingClientRect();
+        const ratio = window.devicePixelRatio || 1;
+        canvas.width = Math.round(bounds.width * ratio);
+        canvas.height = Math.round(bounds.height * ratio);
+        context.setTransform(ratio, 0, 0, ratio, 0, 0);
+        const width = bounds.width;
+        const height = bounds.height;
+        const night = current.period === 'night';
+
+        // Ground: darker bare earth at night, warmer land by day. Heatwave
+        // tints the ground, blizzard whites it out.
+        const ground = context.createLinearGradient(0, 0, 0, height);
+        if (current.condition === 'blizzard') {
+          ground.addColorStop(0, '#cfd8dc'); ground.addColorStop(1, '#b0bec5');
+        } else if (night) {
+          ground.addColorStop(0, '#0d1f12'); ground.addColorStop(1, '#16321c');
+        } else if (current.condition === 'heatwave') {
+          ground.addColorStop(0, '#6b5a2e'); ground.addColorStop(1, '#8a743a');
+        } else {
+          ground.addColorStop(0, '#24421f'); ground.addColorStop(1, '#35592b');
+        }
+        context.fillStyle = ground;
+        context.fillRect(0, 0, width, height);
+
+        // Coastline hint: water strip along one edge, so the frame reads as
+        // a real region rather than an abstract rectangle.
+        context.fillStyle = night ? '#0a1c33' : '#173a5e';
+        context.beginPath();
+        context.moveTo(0, height);
+        context.lineTo(width * 0.22, height);
+        context.quadraticCurveTo(width * 0.1, height * 0.6, 0, height * 0.55);
+        context.closePath();
+        context.fill();
+
+        // Rain bands sweep the frame under the clouds.
+        if (frame.rainBands && frame.rainBands.length) {
+          const band = frame.rainBands[0];
+          context.save();
+          context.translate(width / 2, height / 2);
+          context.rotate((band.angle * Math.PI) / 180);
+          context.strokeStyle = `rgba(173,216,255,${band.opacity})`;
+          context.lineWidth = 2;
+          for (let offset = -width; offset <= width; offset += band.spacing * width) {
+            context.beginPath();
+            context.moveTo(offset, -height);
+            context.lineTo(offset, height);
+            context.stroke();
+          }
+          context.restore();
+        }
+
+        // Cloud cells: soft white blobs, denser overcast = more overlap.
+        for (const cell of frame.cells) {
+          const gradient = context.createRadialGradient(cell.x * width, cell.y * height, 0, cell.x * width, cell.y * height, cell.radius * width);
+          gradient.addColorStop(0, `rgba(255,255,255,${cell.opacity})`);
+          gradient.addColorStop(1, 'rgba(255,255,255,0)');
+          context.fillStyle = gradient;
+          context.fillRect(0, 0, width, height);
+        }
+
+        // Blizzard veil.
+        if (frame.snowVeil) {
+          context.fillStyle = `rgba(240,246,250,${frame.snowVeil.opacity})`;
+          context.fillRect(0, 0, width, height);
+        }
+
+        // Thunderstorm core: bright cell with an anvil glow.
+        if (frame.stormCore) {
+          const core = frame.stormCore;
+          const glow = context.createRadialGradient(core.x * width, core.y * height, 0, core.x * width, core.y * height, core.radius * width);
+          glow.addColorStop(0, 'rgba(255,255,255,.95)');
+          glow.addColorStop(0.5, 'rgba(200,220,255,.55)');
+          glow.addColorStop(1, 'rgba(120,150,220,0)');
+          context.fillStyle = glow;
+          context.fillRect(0, 0, width, height);
+        }
+
+        // Frame border + timestamp burn-in, like real satellite products.
+        context.strokeStyle = 'rgba(163,184,197,.35)';
+        context.strokeRect(0.5, 0.5, width - 1, height - 1);
+        context.fillStyle = 'rgba(255,255,255,.85)';
+        context.font = '10px Manrope, sans-serif';
+        context.textAlign = 'right';
+        context.fillText(formatTime(frame.capturedAt), width - 8, 14);
+      }
+
+      // Set the viewed territory as the signed-in user's residence. The
+      // residence drives the sub-boost multiplier when posting. The server
+      // rejects areas outside the user's nation; default-nation users are
+      // auto-assigned to their nation's single area.
+      async function setResidence(territoryId) {
+        const button = document.getElementById('set-residence');
+        button.disabled = true;
+        try {
+          const response = await apiFetch('/api/leaderboard/nationality', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'set-residence', territoryId }),
+          });
+          const data = await response.json().catch(() => ({}));
+          const territory = territories.find((item) => item.id === territoryId);
+          if (!response.ok) throw new Error(data.error || 'Could not set residence — connect Discord first.');
+          accountInfo = accountInfo ? { ...accountInfo, residence: data.residence } : accountInfo;
+          document.getElementById('residence-status').textContent = `You now live in ${territory?.name || territoryId}. Sub boost is based on this area's weather.`;
+          renderResidenceControls(accountInfo?.residence, accountInfo?.membership, Boolean(accountInfo));
+        } catch (error) {
+          document.getElementById('residence-status').textContent = error.message || 'Could not update your residence.';
+        } finally {
+          button.disabled = false;
+        }
+      }
+
+      function renderAccountBadge(accountCheckFailed = false) {
+        const badge = document.getElementById('account-badge');
+        const login = document.getElementById('weather-login');
+        if (!accountInfo) {
+          badge.classList.remove('connected');
+          badge.textContent = accountCheckFailed ? 'Could not verify Discord connection' : 'Not connected · browsing as guest';
+          login.textContent = 'Connect Discord';
+          return;
+        }
+        badge.classList.add('connected');
+        badge.replaceChildren();
+        const name = document.createElement('span');
+        name.className = 'account-name';
+        name.textContent = `Connected as ${accountInfo.username || 'Discord user'}`;
+        const id = document.createElement('span');
+        id.className = 'account-id';
+        id.textContent = `Discord ID · ${accountInfo.userId}`;
+        badge.append(name, id);
+        login.textContent = 'Switch Discord account';
+      }
+
+      function renderResidenceControls(residence, membershipNationId, signedIn) {
+        const button = document.getElementById('set-residence');
+        const status = document.getElementById('residence-status');
+        const territory = territories.find((item) => item.id === selectedTerritoryId);
+        const login = document.getElementById('weather-login');
+        if (!signedIn) {
+          button.hidden = true;
+          status.replaceChildren();
+          const note = document.createElement('span');
+          note.textContent = 'Connect Discord to choose a residence.';
+          const link = document.createElement('a');
+          link.href = login.href;
+          link.textContent = ' Connect Discord';
+          status.append(note, link);
+          return;
+        }
+        button.hidden = false;
+        const isOwnNation = !membershipNationId || territory?.nationId === membershipNationId;
+        button.disabled = !isOwnNation || !territory || residence?.territoryId === selectedTerritoryId;
+        button.textContent = residence?.territoryId === selectedTerritoryId
+          ? 'Current residence'
+          : isOwnNation ? 'Set as residence'
+            : 'Choose an area in your nation';
+        status.textContent = !isOwnNation
+          ? `Your residence belongs to ${residence?.nationId || membershipNationId}. Change the Nation selector to your own nation to pick this area.`
+          : residence
+            ? `You live in ${residence.territoryId}. Select an area on the map or use the area buttons below to move.`
+            : 'No residence set — select an area on the map or use the area buttons below.';
+      }
+
+      function renderTerritoryView(territoryList) {
+        if (!territoryList || !territoryList.length) return;
+        if (!territoryList.some((territory) => territory.id === selectedTerritoryId)) {
+          selectedTerritoryId = territoryList[0].id;
+        }
+        renderTerritoryMap(territoryList, selectedTerritoryId);
+        const territory = territoryList.find((item) => item.id === selectedTerritoryId);
+        const weather = territory.weather;
+        const current = weather.current;
+        drawSatellite(weather.satellite, current);
+        setText('satellite-title', `Satellite · ${territory.name}`);
+        setText('satellite-time', `Frame ${formatTime(weather.satellite.capturedAt)} · ${(weather.satellite.cloudAmount * 100).toFixed(0)}% cloud`);
+        setText('satellite-caption', `${territory.name}: ${current.label}, ${current.temperatureC}°C · satellite agrees with the live reading`);
+        // Sync the big current-conditions panel to the selected territory.
+        setText('condition', current.label);
+        setText('location', `${territory.name} · ${weather.nationName} · ${current.period} (UTC)`);
+        setText('temperature', `${current.temperatureC}°`);
+        setText('wind', `${current.windKph} km/h`);
+        setText('humidity', `${current.humidityPct}%`);
+        const icon = document.getElementById('current-icon');
+        setWeatherIcon(icon, current);
+        renderResidenceControls(accountInfo?.residence, accountInfo?.membership, Boolean(accountInfo));
       }
 
       function updateNationOptions(nations, selectedId) {
@@ -142,10 +671,19 @@
         const currentIcon = document.getElementById('current-icon');
         currentIcon.hidden = false;
         setWeatherIcon(currentIcon, weather.current);
-        setText('location', `${weather.nationName} · ${weather.current.climate} · ${weather.current.period} (UTC) · Valid until ${new Date(weather.validUntil).toLocaleTimeString()}`);
+        setText('location', `${weather.nationName} · ${weather.current.climate} · ${weather.current.period} (UTC) · Valid until ${formatTime(weather.validUntil)}`);
         setText('temperature', `${weather.current.temperatureC}°`);
         setText('wind', `${weather.current.windKph} km/h`);
         setText('humidity', `${weather.current.humidityPct}%`);
+        territories = weather.territories || [];
+        renderTerritoryView(territories);
+        renderImminentChange(weather.imminentChange);
+        const summaryText = weather.summary;
+        document.getElementById('summary-section').hidden = !summaryText;
+        if (summaryText) {
+          setText('summary', summaryText);
+          setText('summary-note', `Bulletin issued ${formatTime(weather.generatedAt)} · valid until ${formatTime(weather.forecastValidUntil || weather.validUntil)}`);
+        }
         hourlyPoints = weather.hourlyForecast || [];
         drawTemperatureChart(hourlyPoints);
 
@@ -155,7 +693,10 @@
           card.className = 'day';
           const date = document.createElement('div');
           date.className = 'day-date';
-          date.textContent = day.dayOffset === 0 ? 'Today' : new Date(`${day.date}T12:00:00Z`).toLocaleDateString(undefined, { weekday:'short', month:'short', day:'numeric', timeZone:'UTC' });
+          const forecastDayDate = forecastDate(day);
+          date.textContent = day.dayOffset === 0 ? 'Today' : forecastDayDate
+            ? formatDate(forecastDayDate, { weekday:'short', month:'short', day:'numeric', timeZone:'UTC' })
+            : `Day ${Number(day.dayOffset) + 1}`;
           const icon = document.createElement('img');
           icon.className = 'day-icon';
           icon.loading = 'lazy';
@@ -192,27 +733,48 @@
         const forecastUpdated = weather.forecastGeneratedAt || weather.generatedAt;
         const forecastExpiry = weather.forecastValidUntil;
         const updateNote = forecastExpiry
-          ? ` · next refresh ${new Date(forecastExpiry).toLocaleTimeString()}`
+          ? ` · next refresh ${formatTime(forecastExpiry)}`
           : '';
-        setText('confidence-note', `9-day outlook · updated ${new Date(forecastUpdated).toLocaleTimeString()}${updateNote}`);
+        setText('confidence-note', `9-day outlook · updated ${formatTime(forecastUpdated)}${updateNote}`);
+        renderProbabilityCharts(weather.temperatureProbability);
         statusEl.className = 'status';
-        statusEl.textContent = `Updated ${new Date(weather.generatedAt).toLocaleTimeString()}`;
+        statusEl.textContent = `Updated ${formatTime(weather.generatedAt)}`;
+      }
+
+      let iconImageCache = {};
+      function createIconImage(iconCode) {
+        const image = new Image();
+        image.src = `https://www.hko.gov.hk/images/HKOWxIconOutline/pic${iconCode}.png`;
+        return image;
       }
 
       function drawTemperatureChart(points) {
         const canvas = document.getElementById('temperature-chart');
+        const inner = document.getElementById('hourly-chart-inner');
         const context = canvas.getContext('2d');
-        const bounds = canvas.getBoundingClientRect();
-        if (!context || bounds.width <= 0 || !points.length) return;
+        if (!context || !points.length) return;
 
+        // HKO-style hourly strip: every hour gets a fixed-width column, and the
+        // strip scrolls horizontally instead of squeezing labels together.
+        const hourColumn = 26; // px per hourly point: wide enough for one 24px icon
+        const minLeftPad = 42;
+        const cssWidth = Math.max(inner.clientWidth || 0, minLeftPad + 16 + points.length * hourColumn);
+        canvas.style.width = `${cssWidth}px`;
+        inner.style.width = `${cssWidth}px`;
+
+        const bounds = canvas.getBoundingClientRect();
+        if (bounds.width <= 0) return;
         const ratio = window.devicePixelRatio || 1;
         canvas.width = Math.round(bounds.width * ratio);
         canvas.height = Math.round(bounds.height * ratio);
         context.setTransform(ratio, 0, 0, ratio, 0, 0);
 
-        const width = bounds.width;
+        const width = cssWidth;
         const height = bounds.height;
-        const pad = { top:22, right:16, bottom:34, left:42 };
+        // Layout mirrors HKO's hourly forecast strip: weather icons in a row on
+        // top, the temperature curve beneath, and hour/day labels at the bottom.
+        const iconSize = 24;
+        const pad = { top:iconSize + 16, right:16, bottom:34, left:42 };
         const plotWidth = width - pad.left - pad.right;
         const plotHeight = height - pad.top - pad.bottom;
         const temperatures = points.map((point) => Number(point.temperatureC));
@@ -244,13 +806,35 @@
           context.setLineDash([3, 5]);
           context.strokeStyle = 'rgba(163,184,197,.2)';
           context.beginPath();
-          context.moveTo(x, pad.top);
+          context.moveTo(x, pad.top - 8);
           context.lineTo(x, height - pad.bottom);
           context.stroke();
           context.setLineDash([]);
           context.fillStyle = '#a3b8c5';
           context.textAlign = 'center';
-          context.fillText(new Date(point.timestamp).toLocaleDateString(undefined, { weekday:'short', day:'numeric', timeZone:'UTC' }), x, height - 14);
+          context.fillText(formatDate(point.timestamp, { weekday:'short', day:'numeric', timeZone:'UTC' }), x, height - 14);
+        });
+
+        // Hour labels every 3 hours, HKO-style (e.g. "3 PM" / "03").
+        context.fillStyle = '#a3b8c5';
+        context.textAlign = 'center';
+        points.forEach((point, index) => {
+          if (point.hourUTC % 3 !== 0 || index === points.length - 1) return;
+          context.fillText(`${String(point.hourUTC).padStart(2, '0')}:00`, xAt(index), height - pad.bottom + 12);
+        });
+
+        // Row of official HKO weather icons above the curve, one per hour
+        // column (spaced out when columns would overlap).
+        // One icon per hour column; the strip scrolls instead of squeezing.
+        points.forEach((point, index) => {
+          const image = iconImageCache[point.iconCode]
+            || (iconImageCache[point.iconCode] = createIconImage(point.iconCode));
+          const x = xAt(index) - iconSize / 2;
+          if (image.complete && image.naturalWidth > 0) {
+            context.drawImage(image, x, 6, iconSize, iconSize);
+          } else {
+            image.addEventListener('load', () => drawTemperatureChart(hourlyPoints), { once:true });
+          }
         });
 
         const gradient = context.createLinearGradient(0, pad.top, 0, height - pad.bottom);
@@ -293,10 +877,13 @@
         const wrap = document.getElementById('hourly-chart-wrap');
         const bounds = canvas.getBoundingClientRect();
         const localX = Math.max(0, Math.min(bounds.width, event.clientX - bounds.left));
-        const index = Math.round((localX / bounds.width) * (hourlyPoints.length - 1));
+        const plotLeft = 42;
+        const plotWidth = bounds.width - plotLeft - 16;
+        const index = Math.max(0, Math.min(hourlyPoints.length - 1, Math.round(((localX - plotLeft) / plotWidth) * (hourlyPoints.length - 1))));
         const point = hourlyPoints[index];
         const tooltip = document.getElementById('chart-tooltip');
-        const time = new Date(point.timestamp).toLocaleString(undefined, { weekday:'short', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit', timeZone:'UTC', timeZoneName:'short' });
+        const date = validDate(point.timestamp);
+        const time = date ? date.toLocaleString(undefined, { weekday:'short', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit', timeZone:'UTC', timeZoneName:'short' }) : 'Time unavailable';
         const rainText = point.rainChancePct != null
           ? ` · Simulated rain chance ${point.rainChancePct}%`
           : ' · Simulated rain chance unavailable';
@@ -306,6 +893,35 @@
         tooltip.style.top = '8px';
       }
 
+      let accountInfo = null;
+
+      async function loadAccount() {
+        let accountCheckFailed = false;
+        try {
+          const response = await apiFetch('/api/leaderboard/nationality', { cache: 'no-store' });
+          if (!response.ok) throw new Error(`Account check returned HTTP ${response.status}`);
+          const data = await response.json();
+          accountInfo = data.account || null;
+        } catch (error) {
+          accountCheckFailed = true;
+          accountInfo = null;
+        }
+        renderAccountBadge(accountCheckFailed);
+        renderTerritoryView(territories);
+      }
+
+      document.getElementById('set-residence').addEventListener('click', () => {
+        if (selectedTerritoryId) setResidence(selectedTerritoryId);
+      });
+
+      document.getElementById('nation-select').addEventListener('change', () => {
+        selectedNationId = select.value;
+        focusedUserId = '';
+        isInitialLoad = false;
+        loadWeather();
+        loadAccount();
+      });
+
       async function loadWeather() {
         try {
           const query = isInitialLoad && focusedUserId
@@ -313,7 +929,7 @@
             : selectedNationId
               ? `?nationId=${encodeURIComponent(selectedNationId)}`
               : '';
-          const response = await fetch(`/api/leaderboard/weather${query}`, { cache:'no-store' });
+          const response = await apiFetch(`/api/leaderboard/weather${query}`, { cache:'no-store' });
           const data = await response.json();
           if (!response.ok) throw new Error(data.error || `Weather API returned HTTP ${response.status}`);
 
@@ -325,7 +941,9 @@
             select.value = selectedNationId;
             render(data.weather);
           } else if (Array.isArray(data.nations) && data.nations.length) {
-            const first = data.nations.find((nation) => nation.id === selectedNationId) || data.nations[0];
+            const first = data.nations.find((nation) => nation.id === selectedNationId)
+              || data.nations.find((nation) => nation.id === 'default')
+              || data.nations[0];
             selectedNationId = first.id;
             select.value = first.id;
             if (first.weather) {
@@ -358,14 +976,68 @@
         loadWeather();
       });
 
-      document.getElementById('temperature-chart').addEventListener('pointermove', showChartTooltip);
+      // Cursor drag-to-scroll: hold and drag the chart to pan sideways, like
+      // the HKO hourly strip. Touch devices already pan natively.
+      (function enableChartDrag() {
+        const wrap = document.getElementById('hourly-chart-wrap');
+        let dragging = false;
+        let moved = false;
+        let startX = 0;
+        let startScroll = 0;
+
+        wrap.addEventListener('pointerdown', (event) => {
+          if (event.pointerType !== 'mouse' || event.button !== 0) return;
+          dragging = true;
+          moved = false;
+          startX = event.clientX;
+          startScroll = wrap.scrollLeft;
+          wrap.classList.add('dragging');
+          wrap.setPointerCapture(event.pointerId);
+        });
+        wrap.addEventListener('pointermove', (event) => {
+          if (!dragging) {
+            showChartTooltip(event);
+            return;
+          }
+          const delta = event.clientX - startX;
+          if (Math.abs(delta) > 3) moved = true;
+          wrap.scrollLeft = startScroll - delta;
+        });
+        wrap.addEventListener('pointerup', () => {
+          dragging = false;
+          wrap.classList.remove('dragging');
+        });
+        wrap.addEventListener('pointercancel', () => {
+          dragging = false;
+          wrap.classList.remove('dragging');
+        });
+        wrap.addEventListener('pointerleave', (event) => {
+          if (!dragging) document.getElementById('chart-tooltip').style.display = 'none';
+        });
+        // Suppress accidental tooltip flicker right after a drag.
+        wrap.addEventListener('click', (event) => {
+          if (moved) { event.stopPropagation(); event.preventDefault(); moved = false; }
+        }, true);
+      })();
+
       document.getElementById('temperature-chart').addEventListener('pointerleave', () => {
         document.getElementById('chart-tooltip').style.display = 'none';
       });
       window.addEventListener('resize', () => drawTemperatureChart(hourlyPoints));
 
-      loadWeather();
-      setInterval(loadWeather, 60000);
+      async function initializeWeather() {
+        await loadAccount();
+        // Unless the visitor explicitly chose a nation or is viewing another
+        // user's profile, open their own membership so residence controls are
+        // immediately available for their own nation's territories.
+        if (!selectedNationId && !focusedUserId && accountInfo?.membership) {
+          selectedNationId = accountInfo.membership;
+        }
+        await loadWeather();
+        setInterval(loadWeather, 60000);
+      }
+
+      initializeWeather();
     </script>
   </body>
 </html>

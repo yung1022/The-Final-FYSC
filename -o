@@ -1,0 +1,23 @@
+HTTP/1.1 200 Connection Established
+
+HTTP/1.1 302 Found
+Date: Wed, 23 Dec 2026 03:50:41 GMT
+Content-Type: application/json
+Content-Length: 0
+Connection: keep-alive
+Location: https://discord.com/api/oauth2/authorize?client_id=1402853350034374717&redirect_uri=https%3A%2F%2Fthe-final-fysc-api.curtisyung1022.workers.dev%2Fapi%2Fdiscord%2Fcallback&response_type=code&scope=identify&state=7bcbe3ad-a08c-445e-a775-66e7cd8ad0f5
+Access-Control-Allow-Origin: *
+Cache-Control: no-store
+Set-Cookie: discord_oauth_state=7bcbe3ad-a08c-445e-a775-66e7cd8ad0f5; Path=/; HttpOnly; SameSite=Lax; Secure
+Set-Cookie: discord_oauth_redirect=connect; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=300
+Set-Cookie: discord_oauth_return_to=%2Fstats%2Fweather.html; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=300
+Vary: Origin
+Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS
+access-control-allow-headers: Content-Type, Authorization
+access-control-max-age: 86400
+Report-To: {"group":"cf-nel","max_age":604800,"endpoints":[{"url":"https://a.nel.cloudflare.com/report/v4?s=wEN39lLRBOt2oNoNhFxuwVkJ4OLWOX3csIh8stMTcAdnvMWuTFeYfDeY3QXM2xVsD5BameN4aqAKFEJ%2BWvDZgAvuAEBilm48lFYeaufPRcNWM05P8gK%2FltLgG1XrKWaWQ175LMQYDNSyrGC%2BPzO8ytsXsFo49%2F%2BkvSydBVO9DMg%3D"}]}
+Nel: {"report_to":"cf-nel","success_fraction":0.0,"max_age":604800}
+Server: cloudflare
+CF-RAY: a6e4674a4c7d8497-HKG
+alt-svc: h3=":443"; ma=86400
+

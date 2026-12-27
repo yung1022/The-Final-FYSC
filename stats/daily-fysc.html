@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Daily FYSC</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --ink: #f4f9fc;
+        --muted: #9ab1c6;
+        --bg: #08131d;
+        --line: #1d3447;
+        --cyan: #65dbff;
+        --green: #79e7ad;
+        --red: #ff8989;
+        --gold: #ffd479;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: linear-gradient(135deg, #07111a, #101f2c 58%, #07111a);
+        color: var(--ink);
+        font-family: "Manrope", sans-serif;
+      }
+      main {
+        width: min(920px, calc(100% - 32px));
+        margin: 0 auto;
+        padding: 24px 0 64px;
+      }
+      nav {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-bottom: 16px;
+        flex-wrap: wrap;
+      }
+      nav a {
+        color: var(--ink);
+        text-decoration: none;
+        border: 1px solid var(--line);
+        background: #0d1b26;
+        padding: 9px 12px;
+        border-radius: 6px;
+        font-weight: 700;
+        font-size: 13px;
+      }
+      .panel {
+        border: 1px solid var(--line);
+        background: rgba(13, 29, 42, 0.92);
+        padding: clamp(20px, 5vw, 44px);
+        box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
+      }
+      h1 {
+        margin: 0 0 6px;
+        font-size: clamp(24px, 5vw, 44px);
+        font-weight: 800;
+      }
+      .period-meta {
+        color: var(--muted);
+        font-size: 13px;
+        margin-bottom: 22px;
+      }
+      .period-meta .pill {
+        display: inline-block;
+        padding: 3px 10px;
+        border-radius: 999px;
+        border: 1px solid var(--line);
+        font-weight: 700;
+        margin-left: 8px;
+        font-size: 11px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+      .pill.active {
+        color: var(--green);
+        border-color: rgba(121, 231, 173, 0.45);
+      }
+      .pill.ended {
+        color: var(--muted);
+      }
+      .pill.scheduled {
+        color: var(--gold);
+        border-color: rgba(255, 212, 121, 0.4);
+      }
+      .user-line {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        margin-bottom: 8px;
+      }
+      .avatar {
+        width: 52px;
+        height: 52px;
+        border-radius: 50%;
+        object-fit: cover;
+        border: 2px solid var(--cyan);
+        background: #142738;
+      }
+      .name {
+        font-size: clamp(20px, 4vw, 34px);
+        font-weight: 800;
+      }
+      .label {
+        display: block;
+        color: var(--muted);
+        margin-top: 30px;
+        text-transform: uppercase;
+        letter-spacing: 0.16em;
+        font-size: 12px;
+      }
+      .count {
+        margin-top: 8px;
+        font-size: clamp(48px, 12vw, 110px);
+        line-height: 1;
+        color: #fff;
+        font-weight: 800;
+        font-variant-numeric: tabular-nums;
+      }
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        border-top: 1px solid var(--line);
+        margin-top: 28px;
+      }
+      .stat {
+        padding: 18px 12px 0 0;
+        border-right: 1px solid var(--line);
+      }
+      .stat:not(:first-child) {
+        padding-left: 18px;
+      }
+      .stat:last-child {
+        border-right: 0;
+      }
+      .stat span {
+        display: block;
+        color: var(--muted);
+        font-size: 11px;
+        text-transform: uppercase;
+      }
+      .stat strong {
+        display: block;
+        margin-top: 8px;
+        font-size: clamp(18px, 3vw, 30px);
+        color: var(--green);
+        font-variant-numeric: tabular-nums;
+      }
+      #status {
+        color: var(--muted);
+        margin: 18px 0 0;
+        min-height: 20px;
+      }
+      #status.error {
+        color: var(--red);
+      }
+      .empty {
+        color: var(--muted);
+        line-height: 1.6;
+      }
+      .cta {
+        display: inline-block;
+        margin-top: 16px;
+        border: 0;
+        border-radius: 10px;
+        background: linear-gradient(135deg, var(--cyan), #4a82ff);
+        color: #03141f;
+        font-weight: 800;
+        padding: 12px 16px;
+        text-decoration: none;
+        cursor: pointer;
+      }
+      .hint {
+        color: var(--muted);
+        font-size: 12px;
+        margin-top: 10px;
+      }
+      code {
+        background: rgba(255, 255, 255, 0.06);
+        padding: 2px 6px;
+        border-radius: 4px;
+        font-size: 12px;
+        word-break: break-all;
+      }
+      @media (max-width: 600px) {
+        .stats {
+          grid-template-columns: 1fr;
+        }
+        .stat {
+          border-right: 0;
+          border-bottom: 1px solid var(--line);
+          padding: 14px 0;
+        }
+        .stat:not(:first-child) {
+          padding-left: 0;
+        }
+        .stat:last-child {
+          border-bottom: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <nav>
+        <a href="/stats">Stats</a>
+        <a href="/stats/users.html">Select user</a>
+        <a href="/stats/nationality.html">Nationalities</a>
+        <a href="/stats/weather.html">Weather</a>
+        <a href="/stats/global.html">Global</a>
+        <a href="/stats/daily-fysc-admin.html">Admin</a>
+      </nav>
+      <section class="panel">
+        <h1 id="period-name">Daily FYSC</h1>
+        <div class="period-meta" id="period-meta">Loading period...</div>
+
+        <div id="content"></div>
+        <p id="status">Loading Daily FYSC...</p>
+      </section>
+    </main>
+
+    <script src="/api-config.js"></script>
+    <script>
+      const params = new URLSearchParams(location.search);
+      const statusEl = document.getElementById("status");
+      const contentEl = document.getElementById("content");
+      const periodNameEl = document.getElementById("period-name");
+      const periodMetaEl = document.getElementById("period-meta");
+
+      function number(value) {
+        const numeric = Number(value ?? 0);
+        return Number.isFinite(numeric) ? Math.round(numeric) : 0;
+      }
+
+      function fmtDate(value) {
+        if (!value) return "-";
+        const date = new Date(value);
+        return Number.isNaN(date.getTime()) ? "-" : date.toLocaleString();
+      }
+
+      function periodMeta(period) {
+        if (!period) {
+          return "No Daily FYSC period is running right now.";
+        }
+        const state = period.status || "scheduled";
+        return (
+          `Started ${fmtDate(period.startsAt)} &middot; Ends ${fmtDate(period.endsAt)}` +
+          `<span class="pill ${state}">${state}</span>`
+        );
+      }
+
+      function render(data) {
+        if (!data || !data.period) {
+          periodNameEl.textContent = "Daily FYSC";
+          periodMetaEl.innerHTML = periodMeta(null);
+          contentEl.innerHTML = `
+            <p class="empty">There is no active Daily FYSC period yet. Check back once the admin starts one.</p>
+          `;
+          statusEl.className = "";
+          statusEl.textContent = "";
+          return;
+        }
+
+        const period = data.period;
+        periodNameEl.textContent = period.name || "Daily FYSC";
+        periodMetaEl.innerHTML = periodMeta(period);
+
+        if (!data.entry) {
+          contentEl.innerHTML = `
+            <p class="empty">
+              You are not part of this Daily FYSC period yet. Only YouTube channels take part — no nations, no weather.
+              Add your channel through the simple endpoint below, then post with <code>video</code> or <code>short</code> commands.
+            </p>
+            <p class="hint">Add endpoint: <code>POST /api/daily-fysc/add</code> with <code>{ "channelId": "UC..." }</code></p>
+          `;
+          statusEl.className = "";
+          statusEl.textContent = `Period: ${period.name} (${period.status})`;
+          return;
+        }
+
+        const entry = data.entry;
+        const image =
+          entry.image ||
+          "data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=";
+        contentEl.innerHTML = `
+          <div class="user-line">
+            <img class="avatar" src="${image}" alt="${escapeHtml(entry.name || "Channel")} avatar" referrerpolicy="no-referrer" />
+            <div class="name">${escapeHtml(entry.name || entry.channelId)}</div>
+          </div>
+          <span class="label">Subscribers${period.status === "ended" ? " (final)" : ""}</span>
+          <div class="count" id="count">${number(entry.subscribers).toLocaleString()}</div>
+          <div class="stats">
+            <div class="stat"><span>Channel</span><strong>${escapeHtml(entry.channelId)}</strong></div>
+            <div class="stat"><span>Period</span><strong>${escapeHtml(period.status)}</strong></div>
+            <div class="stat"><span>Updated</span><strong>${fmtDate(entry.updatedAt || period.startsAt)}</strong></div>
+          </div>
+        `;
+        statusEl.className = "";
+        statusEl.textContent = `Private to you — only your own subscriber count is shown.`;
+      }
+
+      function escapeHtml(value) {
+        return String(value ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      async function load() {
+        try {
+          const query = params.get("periodId")
+            ? `?periodId=${encodeURIComponent(params.get("periodId"))}`
+            : "";
+          const response = await window.FYSC_FETCH("/api/daily-fysc" + query, {
+            cache: "no-store",
+          });
+          if (!response.ok) {
+            throw new Error(`Daily FYSC API returned HTTP ${response.status}`);
+          }
+          render(await response.json());
+        } catch (error) {
+          statusEl.className = "error";
+          statusEl.textContent = error.message || "Failed to load Daily FYSC";
+          contentEl.innerHTML = "";
+        }
+      }
+
+      load();
+      setInterval(load, 10000);
+    </script>
+  </body>
+</html>

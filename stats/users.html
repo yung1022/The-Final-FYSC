@@ -47,6 +47,7 @@
       <div id="list" class="list"><div class="empty">Loading users...</div></div>
     </main>
 
+    <script src="/api-config.js"></script>
     <script>
       const search = document.getElementById('search');
       const list = document.getElementById('list');
@@ -114,7 +115,7 @@
 
       async function load() {
         try {
-          const response = await fetch('/api/leaderboard', { cache:'no-store', credentials:'same-origin' });
+          const response = await (window.FYSC_FETCH ? window.FYSC_FETCH('/api/leaderboard', { cache:'no-store' }) : fetch(window.FYSC_API_URL('/api/leaderboard'), { cache:'no-store' }));
           if (!response.ok) throw new Error(`API returned HTTP ${response.status}`);
           const entries = await response.json();
           users = (Array.isArray(entries) ? entries : []).sort((a,b) => displayed(b) - displayed(a));

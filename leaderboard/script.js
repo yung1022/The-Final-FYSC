@@ -1,12 +1,5 @@
-// An explicit override always wins (e.g. window.LEADERBOARD_API_URL in the HTML).
-// Otherwise fetch the API from the same origin the page was served from -- so
-// hosting the folder (leaderboard/host.js) needs no configuration. Opened as a
-// bare file:// page, fall back to the usual local API port.
-const DEFAULT_API_URL =
-  window.LEADERBOARD_API_URL ||
-  (location.protocol === 'file:'
-    ? 'http://localhost:3000/api/leaderboard/top50'
-    : '/api/leaderboard/top50');
+// Vercel serves the frontend while the Worker owns all API endpoints.
+const DEFAULT_API_URL = window.FYSC_API_URL('/api/leaderboard/top50');
 
 const offlineGrowth = window.OfflineGrowth;
 const battleBoard = window.BattleBoard;
@@ -134,10 +127,6 @@ function fmtNumber(n){
  */
 function getDisplayedSubscribers(item){
   return offlineGrowth.displayedSubscribers(item);
-}
-
-function calculateOfflineGrowthPerSecond(growth, offlineTimestamp){
-  return offlineGrowth.offlineGrowthPerSecond(growth, offlineTimestamp);
 }
 
 function fmtGrowth(n){
@@ -306,17 +295,24 @@ function renderBattleBoard(){
 }
 
 /**
- * The fire tier is driven by the remaining growth: the stored growth value minus
- * what has already accrued since the offline snapshot, per the shared
- * offline-growth formula. This is the same quantity the "fastest growing" panel
- * ranks on, just not expressed per second.
+ * The fire tier is driven by the combined remaining Discord and YouTube growth.
+ * Each pool decays from its own offline snapshot timestamp, using the shared
+ * offline-growth formula, before the two remaining amounts are summed.
  */
-function getMdmGain(item){
-  const growth = offlineGrowth.readGrowth(item);
-  const gain = growth - offlineGrowth.offlineGrowthAt(
-    growth,
-    offlineGrowth.readOfflineTimestamp(item)
+function getMdmGain(item, currentUnixTime = offlineGrowth.currentUnixTime()){
+  const discordGrowth = offlineGrowth.readGrowth(item);
+  const ytGrowth = offlineGrowth.readYtGrowth(item);
+  const discordRemaining = discordGrowth - offlineGrowth.offlineGrowthAt(
+    discordGrowth,
+    offlineGrowth.readOfflineTimestamp(item),
+    currentUnixTime
   );
+  const ytRemaining = ytGrowth - offlineGrowth.offlineGrowthAt(
+    ytGrowth,
+    offlineGrowth.readYtOfflineTimestamp(item),
+    currentUnixTime
+  );
+  const gain = discordRemaining + ytRemaining;
   return Number.isFinite(gain) ? Math.max(0, Math.round(gain)) : 0;
 }
 
@@ -366,7 +362,7 @@ function createMdmFire(item){
  */
 function getGrowthLeaderKeys(items){
   return items
-    .map((item) => ({ key: getPlayerKey(item), growth: calculateOfflineGrowthPerSecond(item.growth, item.offlineduration) }))
+    .map((item) => ({ key: getPlayerKey(item), growth: offlineGrowth.totalGrowthPerSecond(item) }))
     .sort((a, b) => b.growth - a.growth)
     .slice(0, 3)
     .map((leader) => leader.key);
@@ -475,7 +471,7 @@ function createCell(rank, item, previousValue, key){
   nameText.className = 'chart-name-text';
   nameText.textContent = item.name || 'Unknown';
   nameEl.appendChild(nameText);
-  const gainPerDay = Math.round(calculateOfflineGrowthPerSecond(item.growth, item.offlineduration) * 86400);
+  const gainPerDay = Math.round(offlineGrowth.totalGrowthPerSecond(item) * 86400);
   const gainEl = document.createElement('span');
   gainEl.className = 'daily-gain' + (gainPerDay < 0 ? ' is-loss' : '');
   gainEl.textContent = gainPerDay < 0 ? `${fmtNumber(gainPerDay)}/day` : `+${fmtNumber(gainPerDay)}/day`;
@@ -521,7 +517,7 @@ function renderGrowthLeaders(items){
   const rankByKey = new Map(overall.map(({ item }, index) => [getPlayerKey(item), index + 1]));
 
   const leaders = items
-    .map((item) => ({ item, growth: calculateOfflineGrowthPerSecond(item.growth, item.offlineduration) }))
+    .map((item) => ({ item, growth: offlineGrowth.totalGrowthPerSecond(item) }))
     .sort((a, b) => b.growth - a.growth)
     .slice(0, 5);
 
@@ -590,7 +586,7 @@ function showError(msg){
 }
 
 async function fetchLeaderboardData(){
-  const res = await fetch(DEFAULT_API_URL, { cache: 'no-store' });
+  const res = await window.FYSC_FETCH('/api/leaderboard/top50', { cache: 'no-store' });
   if (!res.ok) {
     throw new Error(`API returned HTTP ${res.status}`);
   }
@@ -684,7 +680,7 @@ function renderHeaderStats(items){
   }
   if (tickerTrackEl){
     const parts = items.slice(0, 20).map((item) => {
-      const gain = Math.round(calculateOfflineGrowthPerSecond(item.growth, item.offlineduration) * 86400);
+      const gain = Math.round(offlineGrowth.totalGrowthPerSecond(item) * 86400);
       return `<span class="ticker-item">${escapeHtml(item.name || 'Unknown')} <em>+${fmtNumber(Math.max(0, gain))}/day</em></span>`;
     });
     const copy = `<span class="ticker-copy">${parts.join('')}</span>`;

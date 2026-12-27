@@ -1,8 +1,28 @@
 {
-	"crons": [
-		{
-			"path": "/api/leaderboard/weather?refresh=forecast",
-			"schedule": "0 */6 * * *"
-		}
-	]
+  "rewrites": [
+    { "source": "/stats/weather", "destination": "/stats/weather.html" },
+    { "source": "/stats/nationality", "destination": "/stats/nationality.html" },
+    { "source": "/stats/global", "destination": "/stats/global.html" },
+    { "source": "/stats/users", "destination": "/stats/users.html" },
+    { "source": "/stats/battles", "destination": "/stats/battles.html" },
+    { "source": "/stats/odometer", "destination": "/stats/odometer.html" },
+    { "source": "/stats/stats", "destination": "/stats/stats.html" },
+    {
+      "source": "/api/:path*",
+      "destination": "/api/[[...path]]"
+    },
+    {
+      "source": "/api",
+      "destination": "/api/[[...path]]"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/api/:path*",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store, max-age=0, must-revalidate" },
+        { "key": "CDN-Cache-Control", "value": "no-store" }
+      ]
+    }
+  ]
 }
