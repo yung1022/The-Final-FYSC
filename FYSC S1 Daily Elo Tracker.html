@@ -1,0 +1,1122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FYSC S1 Daily Elo Rating System</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        /* Custom scrollbar for table */
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: rgba(15, 23, 42, 0.05);
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(100, 116, 139, 0.3);
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: rgba(100, 116, 139, 0.5);
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen flex flex-col">
+
+    <!-- Top Navigation / Header -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-bold text-xl shadow-md shadow-indigo-200">
+                    E
+                </div>
+                <div>
+                    <h1 class="text-xl font-bold text-slate-900 tracking-tight">FYSC S1 Daily Elo System</h1>
+                    <p class="text-xs text-slate-500">Dynamic Rating Engine • Subscribers, Daily Gains & Momentum</p>
+                </div>
+            </div>
+
+            <!-- CSV Upload / Reset Controls -->
+            <div class="flex items-center gap-2 w-full sm:w-auto">
+                <label class="cursor-pointer bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold px-3 py-2 rounded-lg transition flex items-center gap-2 border border-slate-300">
+                    <svg class="w-4 h-4 text-slate-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path></svg>
+                    <span>Load Custom CSV</span>
+                    <input type="file" id="csvFileInput" accept=".csv" class="hidden">
+                </label>
+                <button id="exportCsvBtn" class="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold px-3 py-2 rounded-lg transition flex items-center gap-1.5 shadow-sm">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                    <span>Export Elo CSV</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Dashboard Container -->
+    <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-1 w-full space-y-6">
+
+        <!-- Algorithm Parameters & Formula Info -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm">
+            <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div>
+                    <h2 class="text-sm font-bold text-slate-800 uppercase tracking-wider flex items-center gap-2">
+                        <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
+                        Elo Calculation Engine Settings
+                    </h2>
+                    <p class="text-xs text-slate-500 mt-1">
+                        Every day, all active channels compete against the field's global average & peak growth. Score = <code class="bg-slate-100 px-1 py-0.5 rounded text-indigo-700">w₁·Log(Subs) + w₂·GlobalPeakRatio(Gain) + w₃·GlobalPeakRatio(Growth%) + w₄·Momentum</code>.
+                    </p>
+                </div>
+                <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+                    <div class="bg-slate-50 p-2.5 rounded-xl border border-slate-200/80">
+                        <label class="block text-slate-500 font-medium mb-1">Base Elo</label>
+                        <input type="number" id="baseEloInput" value="1200" step="50" class="w-full bg-white border border-slate-300 rounded-md px-2 py-1 font-semibold text-slate-800 focus:outline-none focus:border-indigo-500">
+                    </div>
+                    <div class="bg-slate-50 p-2.5 rounded-xl border border-slate-200/80">
+                        <label class="block text-slate-500 font-medium mb-1">K-Factor (Volatility)</label>
+                        <input type="number" id="kFactorInput" value="32" step="4" min="4" max="128" class="w-full bg-white border border-slate-300 rounded-md px-2 py-1 font-semibold text-slate-800 focus:outline-none focus:border-indigo-500">
+                    </div>
+                    <div class="bg-slate-50 p-2.5 rounded-xl border border-slate-200/80">
+                        <label class="block text-slate-500 font-medium mb-1">Daily Gain Weight</label>
+                        <select id="gainWeightInput" class="w-full bg-white border border-slate-300 rounded-md px-2 py-1 font-semibold text-slate-800 focus:outline-none focus:border-indigo-500">
+                            <option value="0.3">Low (30%)</option>
+                            <option value="0.5" selected>Balanced (50%)</option>
+                            <option value="0.75">High (75%)</option>
+                        </select>
+                    </div>
+                    <div class="bg-slate-50 p-2.5 rounded-xl border border-slate-200/80">
+                        <label class="block text-slate-500 font-medium mb-1">Elo Pool Mode</label>
+                        <select id="poolModeInput" class="w-full bg-white border border-slate-300 rounded-md px-2 py-1 font-semibold text-slate-800 focus:outline-none focus:border-indigo-500">
+                            <option value="growth" selected>Flexible (Sub Growth)</option>
+                            <option value="momentum">Flexible (Positive Drift)</option>
+                            <option value="zerosum">Strict Zero-Sum</option>
+                        </select>
+                    </div>
+                    <div class="bg-slate-50 p-2.5 rounded-xl border border-slate-200/80 flex items-end col-span-2 sm:col-span-1">
+                        <button id="recalcBtn" class="w-full bg-slate-900 hover:bg-slate-800 text-white font-semibold py-1.5 px-3 rounded-md transition shadow-sm">
+                            Recalculate
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Day Timeline Scrubber & Controls -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div class="flex items-center gap-3">
+                    <button id="prevDayBtn" class="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 disabled:opacity-40 transition" title="Previous Day">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path></svg>
+                    </button>
+                    <button id="playPauseBtn" class="px-3.5 py-2 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-semibold text-xs flex items-center gap-1.5 border border-indigo-200 transition">
+                        <span id="playIcon">▶</span>
+                        <span id="playText">Play Timeline</span>
+                    </button>
+                    <button id="nextDayBtn" class="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 disabled:opacity-40 transition" title="Next Day">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg>
+                    </button>
+                </div>
+
+                <div class="flex items-center gap-3">
+                    <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Viewing Date:</span>
+                    <select id="dateSelect" class="bg-slate-900 text-white text-sm font-bold px-3.5 py-1.5 rounded-lg focus:outline-none cursor-pointer"></select>
+                    <span id="dayCounterBadge" class="text-xs font-semibold bg-indigo-100 text-indigo-800 px-2.5 py-1 rounded-full">Day 1 / 1</span>
+                </div>
+            </div>
+
+            <!-- Interactive Range Slider -->
+            <div class="pt-1">
+                <input type="range" id="daySlider" min="0" max="0" value="0" class="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-indigo-600">
+                <div class="flex justify-between text-[11px] font-medium text-slate-400 mt-1.5" id="sliderLabels">
+                    <span>Start Date</span>
+                    <span>End Date</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- KPI Summary Cards for Selected Day -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" id="kpiCards">
+            <!-- Populated dynamically -->
+        </div>
+
+        <!-- Main Content Grid: Daily Leaderboard + Elo Trajectory Chart -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            
+            <!-- Left 7 Cols: Daily Elo Standings Table -->
+            <div class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col overflow-hidden">
+                <div class="p-4 sm:p-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                        <h3 class="font-bold text-slate-900 text-base">Daily Elo Standings</h3>
+                        <p class="text-xs text-slate-500">Click any channel row to inspect their full day-by-day breakdown</p>
+                    </div>
+                    <input type="text" id="searchChannelInput" placeholder="Filter channel..." class="text-xs bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 focus:outline-none focus:border-indigo-500 w-full sm:w-44">
+                </div>
+
+                <div class="overflow-x-auto flex-1">
+                    <table class="w-full text-left border-collapse">
+                        <thead>
+                            <tr class="bg-slate-50/80 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                                <th class="py-3 px-4">Rank</th>
+                                <th class="py-3 px-3">Channel</th>
+                                <th class="py-3 px-3 text-right">Elo Rating</th>
+                                <th class="py-3 px-3 text-right">Δ Elo</th>
+                                <th class="py-3 px-3 text-right">Subscribers</th>
+                                <th class="py-3 px-4 text-right">Daily Gain</th>
+                            </tr>
+                        </thead>
+                        <tbody id="leaderboardBody" class="divide-y divide-slate-100 text-sm">
+                            <!-- Rows injected by JS -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Right 5 Cols: Charts & Channel Inspector -->
+            <div class="lg:col-span-5 space-y-6">
+                
+                <!-- Elo Progression Chart -->
+                <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm">
+                    <div class="flex items-center justify-between mb-3">
+                        <div>
+                            <h3 class="font-bold text-slate-900 text-base">Elo Trajectory Over Time</h3>
+                            <p class="text-xs text-slate-500">Top channels & selected competitor history</p>
+                        </div>
+                        <span class="text-[11px] font-semibold bg-slate-100 text-slate-600 px-2 py-1 rounded">Live Sync</span>
+                    </div>
+                    <div class="relative h-64 w-full">
+                        <canvas id="eloChart"></canvas>
+                    </div>
+                </div>
+
+                <!-- Selected Channel Deep-Dive Card -->
+                <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm" id="channelInspector">
+                    <div class="flex items-center justify-between border-b border-slate-100 pb-3 mb-3">
+                        <div>
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded">Channel Inspector</span>
+                            <h3 id="inspectorName" class="font-bold text-slate-900 text-lg mt-1">Select a channel</h3>
+                        </div>
+                        <div class="text-right">
+                            <div id="inspectorElo" class="text-2xl font-extrabold text-slate-900">1200</div>
+                            <div id="inspectorTier" class="text-xs font-semibold text-indigo-600">Contender</div>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-3 gap-2 mb-4 text-center">
+                        <div class="bg-slate-50 p-2 rounded-xl border border-slate-100">
+                            <div class="text-[10px] text-slate-400 uppercase font-bold">Peak Elo</div>
+                            <div id="inspectorPeak" class="text-sm font-bold text-slate-800 mt-0.5">-</div>
+                        </div>
+                        <div class="bg-slate-50 p-2 rounded-xl border border-slate-100">
+                            <div class="text-[10px] text-slate-400 uppercase font-bold">Best Daily Gain</div>
+                            <div id="inspectorBestGain" class="text-sm font-bold text-emerald-600 mt-0.5">-</div>
+                        </div>
+                        <div class="bg-slate-50 p-2 rounded-xl border border-slate-100">
+                            <div class="text-[10px] text-slate-400 uppercase font-bold">3-Day Momentum</div>
+                            <div id="inspectorMomentum" class="text-sm font-bold text-slate-800 mt-0.5">-</div>
+                        </div>
+                    </div>
+
+                    <div class="text-xs font-bold text-slate-700 mb-2">Recent Daily Log (Up to Selected Date)</div>
+                    <div class="max-h-48 overflow-y-auto border border-slate-100 rounded-xl">
+                        <table class="w-full text-left text-xs">
+                            <thead class="bg-slate-50 text-slate-500 sticky top-0">
+                                <tr>
+                                    <th class="py-2 px-3">Date</th>
+                                    <th class="py-2 px-2 text-right">Subs</th>
+                                    <th class="py-2 px-2 text-right">Gain</th>
+                                    <th class="py-2 px-2 text-right">Elo</th>
+                                    <th class="py-2 px-3 text-right">Change</th>
+                                </tr>
+                            </thead>
+                            <tbody id="inspectorHistoryBody" class="divide-y divide-slate-100">
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+    </main>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="fixed bottom-5 right-5 bg-slate-900 text-white text-xs font-semibold px-4 py-3 rounded-xl shadow-lg transform translate-y-20 opacity-0 transition-all duration-300 z-50">
+        Notification message
+    </div>
+
+    <script>
+        /**
+         * Embedded fallback dataset representing fysc-s1-subscriber-history-2026-11-26.csv
+         * Also supports uploading the exact CSV file directly via the top button.
+         */
+        const DEFAULT_CSV_DATA = `Date,Channel,Subscribers
+2026-11-12,NebulaPulse,14200
+2026-11-12,KairoBuilds,9800
+2026-11-12,VexelPlayz,21500
+2026-11-12,SoraCraft,6400
+2026-11-12,AetherLogic,11900
+2026-11-12,TaroByte,4300
+2026-11-12,ZynxMedia,17600
+2026-11-12,LuminaVlogs,8100
+2026-11-13,NebulaPulse,14450
+2026-11-13,KairoBuilds,10350
+2026-11-13,VexelPlayz,21720
+2026-11-13,SoraCraft,6890
+2026-11-13,AetherLogic,12110
+2026-11-13,TaroByte,4920
+2026-11-13,ZynxMedia,17800
+2026-11-13,LuminaVlogs,8420
+2026-11-14,NebulaPulse,14810
+2026-11-14,KairoBuilds,11120
+2026-11-14,VexelPlayz,21980
+2026-11-14,SoraCraft,7540
+2026-11-14,AetherLogic,12390
+2026-11-14,TaroByte,5810
+2026-11-14,ZynxMedia,18010
+2026-11-14,LuminaVlogs,8790
+2026-11-15,NebulaPulse,15300
+2026-11-15,KairoBuilds,12050
+2026-11-15,VexelPlayz,22310
+2026-11-15,SoraCraft,8320
+2026-11-15,AetherLogic,12750
+2026-11-15,TaroByte,6950
+2026-11-15,ZynxMedia,18240
+2026-11-15,LuminaVlogs,9150
+2026-11-16,NebulaPulse,15920
+2026-11-16,KairoBuilds,13240
+2026-11-16,VexelPlayz,22690
+2026-11-16,SoraCraft,9180
+2026-11-16,AetherLogic,13180
+2026-11-16,TaroByte,8420
+2026-11-16,ZynxMedia,18510
+2026-11-16,LuminaVlogs,9600
+2026-11-17,NebulaPulse,16680
+2026-11-17,KairoBuilds,14680
+2026-11-17,VexelPlayz,23120
+2026-11-17,SoraCraft,10120
+2026-11-17,AetherLogic,13690
+2026-11-17,TaroByte,10150
+2026-11-17,ZynxMedia,18820
+2026-11-17,LuminaVlogs,10110
+2026-11-18,NebulaPulse,17540
+2026-11-18,KairoBuilds,16310
+2026-11-18,VexelPlayz,23600
+2026-11-18,SoraCraft,11250
+2026-11-18,AetherLogic,14250
+2026-11-18,TaroByte,12280
+2026-11-18,ZynxMedia,19190
+2026-11-18,LuminaVlogs,10720
+2026-11-19,NebulaPulse,18490
+2026-11-19,KairoBuilds,18150
+2026-11-19,VexelPlayz,24150
+2026-11-19,SoraCraft,12490
+2026-11-19,AetherLogic,14890
+2026-11-19,TaroByte,14650
+2026-11-19,ZynxMedia,19610
+2026-11-19,LuminaVlogs,11410
+2026-11-20,NebulaPulse,19520
+2026-11-20,KairoBuilds,20190
+2026-11-20,VexelPlayz,24780
+2026-11-20,SoraCraft,13810
+2026-11-20,AetherLogic,15610
+2026-11-20,TaroByte,17320
+2026-11-20,ZynxMedia,20090
+2026-11-20,LuminaVlogs,12180
+2026-11-21,NebulaPulse,20640
+2026-11-21,KairoBuilds,22410
+2026-11-21,VexelPlayz,25490
+2026-11-21,SoraCraft,15240
+2026-11-21,AetherLogic,16420
+2026-11-21,TaroByte,20190
+2026-11-21,ZynxMedia,20640
+2026-11-21,LuminaVlogs,13040
+2026-11-22,NebulaPulse,21850
+2026-11-22,KairoBuilds,24820
+2026-11-22,VexelPlayz,26290
+2026-11-22,SoraCraft,16810
+2026-11-22,AetherLogic,17310
+2026-11-22,TaroByte,23250
+2026-11-22,ZynxMedia,21260
+2026-11-22,LuminaVlogs,13990
+2026-11-23,NebulaPulse,23150
+2026-11-23,KairoBuilds,27410
+2026-11-23,VexelPlayz,27180
+2026-11-23,SoraCraft,18520
+2026-11-23,AetherLogic,18290
+2026-11-23,TaroByte,26540
+2026-11-23,ZynxMedia,21950
+2026-11-23,LuminaVlogs,15020
+2026-11-24,NebulaPulse,24540
+2026-11-24,KairoBuilds,30190
+2026-11-24,VexelPlayz,28160
+2026-11-24,SoraCraft,20390
+2026-11-24,AetherLogic,19360
+2026-11-24,TaroByte,30080
+2026-11-24,ZynxMedia,22710
+2026-11-24,LuminaVlogs,16140
+2026-11-25,NebulaPulse,26020
+2026-11-25,KairoBuilds,33150
+2026-11-25,VexelPlayz,29230
+2026-11-25,SoraCraft,22410
+2026-11-25,AetherLogic,20520
+2026-11-25,TaroByte,33890
+2026-11-25,ZynxMedia,23540
+2026-11-25,LuminaVlogs,17350
+2026-11-26,NebulaPulse,27610
+2026-11-26,KairoBuilds,36280
+2026-11-26,VexelPlayz,30410
+2026-11-26,SoraCraft,24590
+2026-11-26,AetherLogic,21790
+2026-11-26,TaroByte,37950
+2026-11-26,ZynxMedia,24450
+2026-11-26,LuminaVlogs,18680`;
+
+        // Application State
+        let rawCsvText = DEFAULT_CSV_DATA;
+        let dailySnapshots = []; // Array of { date, entries: [ { channel, subs, gain, growthPct, momentum, perfScore, elo, eloDelta, rank, prevRank } ] }
+        let allChannels = [];
+        let currentDayIndex = 0;
+        let selectedChannel = null;
+        let chartInstance = null;
+        let playInterval = null;
+
+        // Color Palette for Chart lines
+        const CHART_COLORS = [
+            '#4f46e5', '#0ea5e9', '#10b981', '#f59e0b',
+            '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6',
+            '#f97316', '#6366f1', '#84cc16', '#06b6d4'
+        ];
+
+        // Utility: Show Toast Message
+        function showToast(msg) {
+            const toast = document.getElementById('toast');
+            toast.textContent = msg;
+            toast.classList.remove('translate-y-20', 'opacity-0');
+            setTimeout(() => {
+                toast.classList.add('translate-y-20', 'opacity-0');
+            }, 3000);
+        }
+
+        /**
+         * Robust CSV Parser supporting both Long Format (Date, Channel, Subscribers)
+         * and Wide Format (Date, ChannelA, ChannelB, ...) or (Channel, Date1, Date2, ...)
+         */
+        function parseSubscriberCSV(csvText) {
+            const lines = csvText.trim().split(/\r?\n/).filter(l => l.trim().length > 0);
+            if (lines.length < 2) throw new Error("CSV file appears empty or invalid.");
+
+            const parseRow = (row) => {
+                const result = [];
+                let current = '';
+                let inQuotes = false;
+                for (let i = 0; i < row.length; i++) {
+                    const char = row[i];
+                    if (char === '"') {
+                        inQuotes = !inQuotes;
+                    } else if (char === ',' && !inQuotes) {
+                        result.push(current.trim());
+                        current = '';
+                    } else {
+                        current += char;
+                    }
+                }
+                result.push(current.trim());
+                return result;
+            };
+
+            const headers = parseRow(lines[0]);
+            const lowerHeaders = headers.map(h => h.toLowerCase());
+
+            // Detect format:
+            // Format A (Long): Date, Channel/Name/Creator, Subscribers/Subs/Count
+            const dateColIdx = lowerHeaders.findIndex(h => h.includes('date') || h.includes('day') || h.includes('time'));
+            const channelColIdx = lowerHeaders.findIndex(h => h.includes('channel') || h.includes('creator') || h.includes('name') || h.includes('user') || h.includes('participant'));
+            const subsColIdx = lowerHeaders.findIndex(h => h.includes('sub') || h.includes('count') || h.includes('value') || h.includes('total'));
+            const imageColIdx = lowerHeaders.findIndex(h => h.includes('image') || h.includes('pfp') || h.includes('avatar') || h.includes('icon') || h.includes('logo') || h.includes('pic'));
+
+            const recordsByDate = new Map(); // date -> Map(channel -> subs)
+            const channelSet = new Set();
+            const channelImages = new Map(); // channel -> image url
+
+            if (dateColIdx !== -1 && channelColIdx !== -1 && subsColIdx !== -1) {
+                // Long Format
+                for (let i = 1; i < lines.length; i++) {
+                    const cols = parseRow(lines[i]);
+                    if (cols.length <= Math.max(dateColIdx, channelColIdx, subsColIdx)) continue;
+                    const date = cols[dateColIdx];
+                    const channel = cols[channelColIdx];
+                    const subs = parseFloat(cols[subsColIdx].replace(/,/g, ''));
+                    if (!date || !channel || isNaN(subs)) continue;
+
+                    if (imageColIdx !== -1 && cols[imageColIdx]) {
+                        channelImages.set(channel, cols[imageColIdx]);
+                    }
+
+                    if (!recordsByDate.has(date)) recordsByDate.set(date, new Map());
+                    recordsByDate.get(date).set(channel, subs);
+                    channelSet.add(channel);
+                }
+            } else if (dateColIdx === 0 && headers.length > 2) {
+                // Wide Format: Date in col 0, Channel names in cols 1..N
+                const channels = headers.slice(1);
+                channels.forEach(c => channelSet.add(c));
+                for (let i = 1; i < lines.length; i++) {
+                    const cols = parseRow(lines[i]);
+                    const date = cols[0];
+                    if (!date) continue;
+                    if (!recordsByDate.has(date)) recordsByDate.set(date, new Map());
+                    for (let c = 1; c < headers.length; c++) {
+                        const val = parseFloat((cols[c] || '').replace(/,/g, ''));
+                        if (!isNaN(val)) {
+                            recordsByDate.get(date).set(headers[c], val);
+                        }
+                    }
+                }
+            } else if (channelColIdx === 0 && headers.length > 2) {
+                // Transposed Wide Format: Channel in col 0, optional Image col, Dates in remaining cols
+                const dateStartIdx = (imageColIdx === 1) ? 2 : 1;
+                const dates = headers.slice(dateStartIdx);
+                dates.forEach(d => recordsByDate.set(d, new Map()));
+                for (let i = 1; i < lines.length; i++) {
+                    const cols = parseRow(lines[i]);
+                    const channel = cols[0];
+                    if (!channel) continue;
+                    channelSet.add(channel);
+                    if (imageColIdx !== -1 && cols[imageColIdx]) {
+                        channelImages.set(channel, cols[imageColIdx]);
+                    }
+                    for (let d = dateStartIdx; d < headers.length; d++) {
+                        const val = parseFloat((cols[d] || '').replace(/,/g, ''));
+                        if (!isNaN(val)) {
+                            recordsByDate.get(headers[d]).set(channel, val);
+                        }
+                    }
+                }
+            } else {
+                throw new Error("Could not recognize CSV columns. Expected Date, Channel, and Subscribers.");
+            }
+
+            const sortedDates = Array.from(recordsByDate.keys()).sort((a, b) => {
+                const ta = Date.parse(a);
+                const tb = Date.parse(b);
+                if (!isNaN(ta) && !isNaN(tb)) return ta - tb;
+                return a.localeCompare(b);
+            });
+            const channels = Array.from(channelSet);
+
+            return { sortedDates, recordsByDate, channels, channelImages };
+        }
+
+        /**
+         * Core Daily Multi-Factor Elo Rating Engine
+         * Computes daily subscriber deltas, percentage growth, 3-day momentum,
+         * and pairwise expected vs actual performance scores to update Elo every day.
+         */
+        function computeDailyElo(parsedData) {
+            const baseElo = parseFloat(document.getElementById('baseEloInput').value) || 1200;
+            const kFactor = parseFloat(document.getElementById('kFactorInput').value) || 32;
+            const gainWeight = parseFloat(document.getElementById('gainWeightInput').value) || 0.5;
+            const poolMode = document.getElementById('poolModeInput').value || 'growth';
+
+            const { sortedDates, recordsByDate, channels, channelImages } = parsedData;
+            allChannels = channels;
+
+            // Track running state per channel
+            const channelState = {};
+            channels.forEach(ch => {
+                channelState[ch] = {
+                    elo: baseElo,
+                    lastSubs: null,
+                    recentGains: [],
+                    prevRank: null,
+                    image: channelImages ? (channelImages.get(ch) || '') : ''
+                };
+            });
+
+            const snapshots = [];
+
+            sortedDates.forEach((date, dayIdx) => {
+                const dayMap = recordsByDate.get(date);
+                const activeEntries = [];
+
+                // 1. Compute raw daily metrics for each channel present on this date
+                channels.forEach(ch => {
+                    if (!dayMap.has(ch)) return;
+                    const subs = dayMap.get(ch);
+                    const state = channelState[ch];
+
+                    const gain = state.lastSubs !== null ? (subs - state.lastSubs) : 0;
+                    const growthPct = (state.lastSubs !== null && state.lastSubs > 0)
+                        ? (gain / state.lastSubs) * 100
+                        : 0;
+
+                    if (state.lastSubs !== null) {
+                        state.recentGains.push(gain);
+                        if (state.recentGains.length > 3) state.recentGains.shift();
+                    }
+
+                    const momentum = state.recentGains.length > 0
+                        ? state.recentGains.reduce((a, b) => a + b, 0) / state.recentGains.length
+                        : 0;
+
+                    activeEntries.push({
+                        channel: ch,
+                        image: state.image,
+                        subs,
+                        gain,
+                        growthPct,
+                        momentum,
+                        prevElo: state.elo,
+                        perfScore: 0,
+                        elo: state.elo,
+                        eloDelta: 0
+                    });
+
+                    state.lastSubs = subs;
+                });
+
+                if (activeEntries.length === 0) return;
+
+                // 2. Benchmark each channel against GLOBAL daily average & GLOBAL highest growth across all players
+                const gains = activeEntries.map(e => e.gain);
+                const growthPcts = activeEntries.map(e => e.growthPct);
+                const logSubsArr = activeEntries.map(e => Math.log10(Math.max(e.subs, 1)));
+                const moms = activeEntries.map(e => e.momentum);
+
+                const globalAvgGain = gains.reduce((a, b) => a + b, 0) / gains.length;
+                const globalMaxGain = Math.max(...gains, 1);
+                const globalGainSpan = Math.max(globalMaxGain - globalAvgGain, 1);
+
+                const globalAvgGrowthPct = growthPcts.reduce((a, b) => a + b, 0) / growthPcts.length;
+                const globalMaxGrowthPct = Math.max(...growthPcts, 0.01);
+                const globalGrowthSpan = Math.max(globalMaxGrowthPct - globalAvgGrowthPct, 0.01);
+
+                const globalAvgLogSubs = logSubsArr.reduce((a, b) => a + b, 0) / logSubsArr.length;
+                const globalMaxLogSubs = Math.max(...logSubsArr, 1);
+                const globalLogSubsSpan = Math.max(globalMaxLogSubs - globalAvgLogSubs, 0.1);
+
+                const globalAvgMom = moms.reduce((a, b) => a + b, 0) / moms.length;
+                const globalMaxMom = Math.max(...moms, 1);
+                const globalMomSpan = Math.max(globalMaxMom - globalAvgMom, 1);
+
+                // Relative score anchored to Global Average (0.0) and Global Highest (+1.0+),
+                // preserving full magnitude for dominant daily peaks vs flat/below-average growers
+                const globalBenchmarkScore = (val, avg, span) => {
+                    const ratio = (val - avg) / span;
+                    return ratio >= 0 ? Math.pow(ratio, 1.15) : -Math.pow(Math.abs(ratio), 1.15);
+                };
+
+                const subWeight = (1 - gainWeight) * 0.65;
+                const momWeight = (1 - gainWeight) * 0.35;
+                const rawGainWeight = gainWeight * 0.6;
+                const pctGainWeight = gainWeight * 0.4;
+
+                activeEntries.forEach((entry, idx) => {
+                    const relLogSubs = globalBenchmarkScore(logSubsArr[idx], globalAvgLogSubs, globalLogSubsSpan);
+                    if (dayIdx === 0) {
+                        // Day 0 baseline seeding relative to global starting subscriber average & highest
+                        entry.perfScore = relLogSubs * 1.5;
+                    } else {
+                        const relGain = globalBenchmarkScore(entry.gain, globalAvgGain, globalGainSpan);
+                        const relGrowthPct = globalBenchmarkScore(entry.growthPct, globalAvgGrowthPct, globalGrowthSpan);
+                        const relMom = globalBenchmarkScore(entry.momentum, globalAvgMom, globalMomSpan);
+
+                        entry.perfScore = (
+                            subWeight * relLogSubs +
+                            rawGainWeight * relGain +
+                            pctGainWeight * relGrowthPct +
+                            momWeight * relMom
+                        ) * 2.2;
+                    }
+                });
+
+                // 3. Pairwise Multiplayer Elo Update + Global-Benchmarked Flexible Pool Adjustment
+                const n = activeEntries.length;
+                if (n > 1) {
+                    activeEntries.forEach((playerA, i) => {
+                        let totalDelta = 0;
+                        activeEntries.forEach((playerB, j) => {
+                            if (i === j) return;
+                            // Expected score based on current Elo difference
+                            const expectedA = 1 / (1 + Math.pow(10, (playerB.prevElo - playerA.prevElo) / 400));
+                            // Actual score derived via logistic sigmoid of global-benchmarked performance gap
+                            const perfDiff = playerA.perfScore - playerB.perfScore;
+                            const actualA = 1 / (1 + Math.exp(-1.5 * perfDiff));
+
+                            totalDelta += (kFactor / (n - 1)) * (actualA - expectedA);
+                        });
+
+                        // Flexible pool drift anchored to Global Average & Global Highest daily growth
+                        let poolShift = 0;
+                        if (dayIdx > 0) {
+                            const gainVsGlobalAvg = (playerA.gain - globalAvgGain) / globalGainSpan;
+                            const pctVsGlobalAvg = (playerA.growthPct - globalAvgGrowthPct) / globalGrowthSpan;
+                            const combinedGlobalPeakRatio = (0.6 * gainVsGlobalAvg) + (0.4 * pctVsGlobalAvg);
+
+                            if (poolMode === 'growth') {
+                                // Channels beating the global daily average gain bonus Elo scaled up to the global peak;
+                                // channels lagging below the global average lose pool Elo proportionally
+                                poolShift = (kFactor * 0.45) * combinedGlobalPeakRatio;
+                            } else if (poolMode === 'momentum') {
+                                // Positive ecosystem drift plus bonus scaled by distance to the global daily peak
+                                const peakProximity = Math.max(0, playerA.gain / globalMaxGain);
+                                poolShift = (kFactor * 0.06) + (kFactor * 0.35) * peakProximity;
+                            }
+                        }
+
+                        playerA.eloDelta = totalDelta + poolShift;
+                        playerA.elo = playerA.prevElo + playerA.eloDelta;
+                        channelState[playerA.channel].elo = playerA.elo;
+                    });
+                }
+
+                // 4. Sort by Elo descending and assign daily ranks
+                activeEntries.sort((a, b) => b.elo - a.elo);
+                activeEntries.forEach((entry, rankIdx) => {
+                    const currentRank = rankIdx + 1;
+                    entry.rank = currentRank;
+                    entry.prevRank = channelState[entry.channel].prevRank;
+                    channelState[entry.channel].prevRank = currentRank;
+                });
+
+                snapshots.push({
+                    date,
+                    entries: activeEntries
+                });
+            });
+
+            dailySnapshots = snapshots;
+            if (!selectedChannel && snapshots.length > 0 && snapshots[0].entries.length > 0) {
+                selectedChannel = snapshots[snapshots.length - 1].entries[0].channel;
+            }
+        }
+
+        // Tier badge helper based on Elo
+        function getEloTier(elo) {
+            if (elo >= 1450) return { label: 'Grandmaster', classes: 'bg-amber-100 text-amber-800 border-amber-300' };
+            if (elo >= 1320) return { label: 'Diamond', classes: 'bg-sky-100 text-sky-800 border-sky-300' };
+            if (elo >= 1220) return { label: 'Platinum', classes: 'bg-emerald-100 text-emerald-800 border-emerald-300' };
+            if (elo >= 1120) return { label: 'Gold', classes: 'bg-indigo-100 text-indigo-800 border-indigo-300' };
+            return { label: 'Challenger', classes: 'bg-slate-100 text-slate-700 border-slate-300' };
+        }
+
+        // Format number with commas
+        const fmtNum = (n) => Math.round(n).toLocaleString();
+        const fmtSigned = (n, decimals = 1) => {
+            const fixed = n.toFixed(decimals);
+            return n > 0 ? `+${fixed}` : fixed;
+        };
+
+        // Render UI for the currently selected day index
+        function renderDashboard() {
+            if (dailySnapshots.length === 0) return;
+
+            const snap = dailySnapshots[currentDayIndex];
+            const entries = snap.entries;
+
+            // Update Scrubber & Dropdown
+            const slider = document.getElementById('daySlider');
+            slider.max = dailySnapshots.length - 1;
+            slider.value = currentDayIndex;
+
+            const dateSelect = document.getElementById('dateSelect');
+            dateSelect.value = currentDayIndex;
+
+            document.getElementById('dayCounterBadge').textContent = `Day ${currentDayIndex + 1} / ${dailySnapshots.length}`;
+            document.getElementById('prevDayBtn').disabled = currentDayIndex === 0;
+            document.getElementById('nextDayBtn').disabled = currentDayIndex === dailySnapshots.length - 1;
+
+            // KPI Cards
+            const topElo = entries[0];
+            const topGain = [...entries].sort((a, b) => b.gain - a.gain)[0];
+            const topEloRise = [...entries].sort((a, b) => b.eloDelta - a.eloDelta)[0];
+            const totalEloPool = entries.reduce((sum, e) => sum + e.elo, 0);
+            const avgElo = totalEloPool / entries.length;
+
+            document.getElementById('kpiCards').innerHTML = `
+                <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+                    <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">#1 Elo Leader</div>
+                    <div class="text-lg font-extrabold text-slate-900 mt-1 truncate">${topElo.channel}</div>
+                    <div class="text-xs font-semibold text-indigo-600 mt-0.5">${topElo.elo.toFixed(1)} Elo (${fmtSigned(topElo.eloDelta)})</div>
+                </div>
+                <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+                    <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Highest Daily Sub Gain</div>
+                    <div class="text-lg font-extrabold text-slate-900 mt-1 truncate">${topGain.channel}</div>
+                    <div class="text-xs font-semibold text-emerald-600 mt-0.5">+${fmtNum(topGain.gain)} subs (${topGain.growthPct.toFixed(2)}%)</div>
+                </div>
+                <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+                    <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Biggest Daily Elo Surge</div>
+                    <div class="text-lg font-extrabold text-slate-900 mt-1 truncate">${topEloRise.channel}</div>
+                    <div class="text-xs font-semibold text-sky-600 mt-0.5">${fmtSigned(topEloRise.eloDelta)} Elo today</div>
+                </div>
+                <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+                    <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Total Elo Pool (Avg ${avgElo.toFixed(1)})</div>
+                    <div class="text-lg font-extrabold text-slate-900 mt-1 tabular-nums">${fmtNum(totalEloPool)}</div>
+                    <div class="text-xs font-medium text-slate-500 mt-0.5">Across ${entries.length} active channels</div>
+                </div>
+            `;
+
+            // Filter Leaderboard Table
+            const query = document.getElementById('searchChannelInput').value.toLowerCase().trim();
+            const filteredEntries = entries.filter(e => e.channel.toLowerCase().includes(query));
+
+            const tbody = document.getElementById('leaderboardBody');
+            tbody.innerHTML = filteredEntries.map(entry => {
+                const isSelected = entry.channel === selectedChannel;
+                const tier = getEloTier(entry.elo);
+
+                // Rank movement indicator
+                let rankBadge = `<span class="text-slate-400 text-[10px] ml-1">•</span>`;
+                if (entry.prevRank !== null) {
+                    const diff = entry.prevRank - entry.rank;
+                    if (diff > 0) rankBadge = `<span class="text-emerald-600 text-[10px] font-bold ml-1">▲${diff}</span>`;
+                    else if (diff < 0) rankBadge = `<span class="text-rose-600 text-[10px] font-bold ml-1">▼${Math.abs(diff)}</span>`;
+                }
+
+                const deltaClass = entry.eloDelta > 0.05
+                    ? 'text-emerald-600 bg-emerald-50'
+                    : (entry.eloDelta < -0.05 ? 'text-rose-600 bg-rose-50' : 'text-slate-500 bg-slate-100');
+
+                const gainText = currentDayIndex === 0
+                    ? `<span class="text-slate-400 text-xs">Baseline</span>`
+                    : `<span class="font-semibold ${entry.gain >= 0 ? 'text-emerald-600' : 'text-rose-600'}">${entry.gain >= 0 ? '+' : ''}${fmtNum(entry.gain)}</span>
+                       <span class="block text-[10px] text-slate-400">${entry.growthPct >= 0 ? '+' : ''}${entry.growthPct.toFixed(2)}%</span>`;
+
+                return `
+                    <tr onclick="selectChannel('${entry.channel.replace(/'/g, "\\'")}')"
+                        class="cursor-pointer transition ${isSelected ? 'bg-indigo-50/80' : 'hover:bg-slate-50'}">
+                        <td class="py-3 px-4 whitespace-nowrap">
+                            <span class="inline-flex items-center justify-center w-6 h-6 rounded-full text-xs font-bold ${entry.rank <= 3 ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}">
+                                ${entry.rank}
+                            </span>
+                            ${rankBadge}
+                        </td>
+                        <td class="py-3 px-3">
+                            <div class="font-bold text-slate-900">${entry.channel}</div>
+                            <span class="inline-block text-[10px] font-semibold px-1.5 py-0.2 rounded border ${tier.classes}">${tier.label}</span>
+                        </td>
+                        <td class="py-3 px-3 text-right font-extrabold text-slate-900 tabular-nums">
+                            ${entry.elo.toFixed(1)}
+                        </td>
+                        <td class="py-3 px-3 text-right whitespace-nowrap tabular-nums">
+                            <span class="text-xs font-bold px-2 py-0.5 rounded-md ${deltaClass}">
+                                ${fmtSigned(entry.eloDelta)}
+                            </span>
+                        </td>
+                        <td class="py-3 px-3 text-right font-medium text-slate-700 tabular-nums">
+                            ${fmtNum(entry.subs)}
+                        </td>
+                        <td class="py-3 px-4 text-right whitespace-nowrap tabular-nums">
+                            ${gainText}
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+
+            renderChannelInspector();
+            updateChart();
+        }
+
+        // Render Channel Inspector Panel
+        function renderChannelInspector() {
+            if (!selectedChannel || dailySnapshots.length === 0) return;
+
+            const history = [];
+            let peakElo = -Infinity;
+            let bestGain = -Infinity;
+
+            for (let i = 0; i <= currentDayIndex; i++) {
+                const snap = dailySnapshots[i];
+                const found = snap.entries.find(e => e.channel === selectedChannel);
+                if (found) {
+                    history.push({ date: snap.date, ...found });
+                    if (found.elo > peakElo) peakElo = found.elo;
+                    if (i > 0 && found.gain > bestGain) bestGain = found.gain;
+                }
+            }
+
+            if (history.length === 0) return;
+            const latest = history[history.length - 1];
+            const tier = getEloTier(latest.elo);
+
+            document.getElementById('inspectorName').textContent = selectedChannel;
+            document.getElementById('inspectorElo').textContent = latest.elo.toFixed(1);
+            document.getElementById('inspectorTier').textContent = `${tier.label} • Rank #${latest.rank}`;
+            document.getElementById('inspectorPeak').textContent = peakElo.toFixed(1);
+            document.getElementById('inspectorBestGain').textContent = bestGain === -Infinity ? 'N/A' : `+${fmtNum(bestGain)}`;
+            document.getElementById('inspectorMomentum').textContent = currentDayIndex === 0 ? 'N/A' : `${latest.momentum >= 0 ? '+' : ''}${fmtNum(latest.momentum)}/d`;
+
+            const histBody = document.getElementById('inspectorHistoryBody');
+            histBody.innerHTML = [...history].reverse().map((row, idx, arr) => {
+                const isFirstDay = (history.length - 1 - idx) === 0;
+                return `
+                    <tr class="hover:bg-slate-50">
+                        <td class="py-2 px-3 font-medium text-slate-700">${row.date}</td>
+                        <td class="py-2 px-2 text-right tabular-nums text-slate-600">${fmtNum(row.subs)}</td>
+                        <td class="py-2 px-2 text-right tabular-nums ${row.gain >= 0 ? 'text-emerald-600' : 'text-rose-600'}">
+                            ${isFirstDay ? '-' : (row.gain >= 0 ? '+' : '') + fmtNum(row.gain)}
+                        </td>
+                        <td class="py-2 px-2 text-right font-bold text-slate-900 tabular-nums">${row.elo.toFixed(1)}</td>
+                        <td class="py-2 px-3 text-right font-semibold tabular-nums ${row.eloDelta >= 0 ? 'text-emerald-600' : 'text-rose-600'}">
+                            ${fmtSigned(row.eloDelta)}
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        // Select a channel and refresh highlights
+        window.selectChannel = function(channelName) {
+            selectedChannel = channelName;
+            renderDashboard();
+        };
+
+        // Render / Update Chart.js Elo Line Chart
+        function updateChart() {
+            const ctx = document.getElementById('eloChart').getContext('2d');
+            const visibleSnapshots = dailySnapshots.slice(0, currentDayIndex + 1);
+            const labels = visibleSnapshots.map(s => s.date);
+
+            // Show top 6 channels on the final day + currently selected channel
+            const finalEntries = dailySnapshots[dailySnapshots.length - 1].entries;
+            const featuredChannels = new Set(finalEntries.slice(0, 6).map(e => e.channel));
+            if (selectedChannel) featuredChannels.add(selectedChannel);
+
+            const datasets = Array.from(featuredChannels).map((ch, idx) => {
+                const isSelected = ch === selectedChannel;
+                const color = CHART_COLORS[idx % CHART_COLORS.length];
+                const data = visibleSnapshots.map(snap => {
+                    const found = snap.entries.find(e => e.channel === ch);
+                    return found ? Number(found.elo.toFixed(1)) : null;
+                });
+
+                return {
+                    label: ch,
+                    data,
+                    borderColor: color,
+                    backgroundColor: color,
+                    borderWidth: isSelected ? 3.5 : 1.75,
+                    pointRadius: visibleSnapshots.length <= 20 ? (isSelected ? 4 : 2) : 0,
+                    pointHoverRadius: 5,
+                    tension: 0.25,
+                    spanGaps: true
+                };
+            });
+
+            if (chartInstance) {
+                chartInstance.data.labels = labels;
+                chartInstance.data.datasets = datasets;
+                chartInstance.update('none');
+            } else {
+                chartInstance = new Chart(ctx, {
+                    type: 'line',
+                    data: { labels, datasets },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        interaction: { mode: 'index', intersect: false },
+                        plugins: {
+                            legend: {
+                                position: 'bottom',
+                                labels: { boxWidth: 10, font: { size: 11, family: 'Inter' } }
+                            }
+                        },
+                        scales: {
+                            x: {
+                                grid: { display: false },
+                                ticks: { maxTicksLimit: 7, font: { size: 10 } }
+                            },
+                            y: {
+                                grid: { color: '#f1f5f9' },
+                                ticks: { font: { size: 10 } }
+                            }
+                        }
+                    }
+                });
+            }
+        }
+
+        // Populate Date Dropdown & Slider Labels
+        function syncControls() {
+            const dateSelect = document.getElementById('dateSelect');
+            dateSelect.innerHTML = dailySnapshots.map((snap, idx) =>
+                `<option value="${idx}">${snap.date}</option>`
+            ).join('');
+
+            const sliderLabels = document.getElementById('sliderLabels');
+            if (dailySnapshots.length > 0) {
+                sliderLabels.innerHTML = `
+                    <span>${dailySnapshots[0].date}</span>
+                    <span>${dailySnapshots[dailySnapshots.length - 1].date}</span>
+                `;
+            }
+        }
+
+        // Parse CSV, Compute Elo, and Refresh UI
+        function runPipeline(jumpToLatest = true) {
+            try {
+                const parsed = parseSubscriberCSV(rawCsvText);
+                computeDailyElo(parsed);
+                syncControls();
+                if (jumpToLatest && dailySnapshots.length > 0) {
+                    currentDayIndex = dailySnapshots.length - 1;
+                } else if (currentDayIndex >= dailySnapshots.length) {
+                    currentDayIndex = Math.max(0, dailySnapshots.length - 1);
+                }
+                renderDashboard();
+            } catch (err) {
+                console.error(err);
+                showToast(`Error: ${err.message}`);
+            }
+        }
+
+        // Export Full Daily Elo CSV (Horizontal layout: Channel, Image, Date1, Date2, ...)
+        function exportEloCsv() {
+            if (dailySnapshots.length === 0) return;
+
+            const dates = dailySnapshots.map(snap => snap.date);
+            const headerRow = [
+                'Channel',
+                'Image',
+                ...dates.map(d => `"${d.replace(/"/g, '""')}"`)
+            ];
+
+            // Map each channel to its image and date -> Elo rating
+            const channelMap = new Map();
+            allChannels.forEach(ch => {
+                channelMap.set(ch, { image: '', eloByDate: new Map() });
+            });
+
+            dailySnapshots.forEach(snap => {
+                snap.entries.forEach(e => {
+                    if (!channelMap.has(e.channel)) {
+                        channelMap.set(e.channel, { image: e.image || '', eloByDate: new Map() });
+                    }
+                    const record = channelMap.get(e.channel);
+                    if (e.image) record.image = e.image;
+                    record.eloByDate.set(snap.date, e.elo.toFixed(2));
+                });
+            });
+
+            // Order rows by the latest day's Elo ranking
+            const latestEntries = dailySnapshots[dailySnapshots.length - 1].entries;
+            const orderedChannels = latestEntries.map(e => e.channel);
+            allChannels.forEach(ch => {
+                if (!orderedChannels.includes(ch)) orderedChannels.push(ch);
+            });
+
+            const rows = [headerRow];
+            orderedChannels.forEach(ch => {
+                const record = channelMap.get(ch);
+                const row = [
+                    `"${ch.replace(/"/g, '""')}"`,
+                    `"${(record.image || '').replace(/"/g, '""')}"`,
+                    ...dates.map(d => record.eloByDate.get(d) || '')
+                ];
+                rows.push(row);
+            });
+
+            const csvContent = rows.map(r => r.join(',')).join('\n');
+            const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'fysc-s1-daily-elo-ratings.csv';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            showToast('Exported horizontal daily Elo CSV!');
+        }
+
+        // Event Listeners
+        document.getElementById('csvFileInput').addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+                rawCsvText = ev.target.result;
+                selectedChannel = null;
+                runPipeline(true);
+                showToast(`Loaded ${file.name} (${dailySnapshots.length} days)`);
+            };
+            reader.readAsText(file);
+        });
+
+        document.getElementById('recalcBtn').addEventListener('click', () => {
+            runPipeline(false);
+            showToast('Elo ratings recalculated!');
+        });
+
+        document.getElementById('daySlider').addEventListener('input', (e) => {
+            currentDayIndex = parseInt(e.target.value, 10);
+            renderDashboard();
+        });
+
+        document.getElementById('dateSelect').addEventListener('change', (e) => {
+            currentDayIndex = parseInt(e.target.value, 10);
+            renderDashboard();
+        });
+
+        document.getElementById('prevDayBtn').addEventListener('click', () => {
+            if (currentDayIndex > 0) {
+                currentDayIndex--;
+                renderDashboard();
+            }
+        });
+
+        document.getElementById('nextDayBtn').addEventListener('click', () => {
+            if (currentDayIndex < dailySnapshots.length - 1) {
+                currentDayIndex++;
+                renderDashboard();
+            }
+        });
+
+        document.getElementById('playPauseBtn').addEventListener('click', () => {
+            const playIcon = document.getElementById('playIcon');
+            const playText = document.getElementById('playText');
+
+            if (playInterval) {
+                clearInterval(playInterval);
+                playInterval = null;
+                playIcon.textContent = '▶';
+                playText.textContent = 'Play Timeline';
+            } else {
+                if (currentDayIndex >= dailySnapshots.length - 1) {
+                    currentDayIndex = 0;
+                }
+                playIcon.textContent = '⏸';
+                playText.textContent = 'Pause';
+                playInterval = setInterval(() => {
+                    if (currentDayIndex < dailySnapshots.length - 1) {
+                        currentDayIndex++;
+                        renderDashboard();
+                    } else {
+                        clearInterval(playInterval);
+                        playInterval = null;
+                        playIcon.textContent = '▶';
+                        playText.textContent = 'Play Timeline';
+                    }
+                }, 750);
+            }
+        });
+
+        document.getElementById('searchChannelInput').addEventListener('input', () => {
+            renderDashboard();
+        });
+
+        document.getElementById('exportCsvBtn').addEventListener('click', exportEloCsv);
+
+        // Initial Boot
+        window.addEventListener('DOMContentLoaded', () => {
+            runPipeline(true);
+        });
+    </script>
+</body>
+</html>
