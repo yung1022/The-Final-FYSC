@@ -330,6 +330,14 @@ function computeStrictZeroSumElo(rows, options = {}) {
       state.get(entry.channelId).prevRank = rank;
     });
 
+    // Displayed-subscriber rank (separate from Elo rank): rank by the
+    // displayed subscriber count for this hour.
+    [...active]
+      .sort((a, b) => b.subscribers - a.subscribers)
+      .forEach((entry, idx) => {
+        entry.subscribersRank = idx + 1;
+      });
+
     snapshots.push({ snappedAt: bucket, entries: active });
   });
 
@@ -409,6 +417,7 @@ function summarizeElo(snapshots) {
       eloDelta: Math.round(e.eloDelta * 10) / 10,
       rank: e.rank,
       prevRank: e.prevRank,
+      subscribersRank: e.subscribersRank ?? null,
     })),
   };
 }
@@ -434,6 +443,7 @@ function computeChannelHistory(snapshots, channelId) {
       elo: Math.round(entry.elo * 10) / 10,
       eloDelta: Math.round(entry.eloDelta * 10) / 10,
       rank: entry.rank,
+      subscribersRank: entry.subscribersRank ?? null,
     });
   }
   return { channelId: id, name, image, points };

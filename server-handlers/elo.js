@@ -207,6 +207,44 @@ module.exports = async function handler(req, res) {
         });
         return;
       }
+
+      // Same identity rule as the stats panel: Discord name/avatar if available,
+      // falling back to the YouTube channel name/avatar. Read the *current*
+      // leaderboard entry so a recent Discord rename/avatar shows up before the
+      // next hourly snapshot.
+      try {
+        const entries = await leaderboard.readEntries();
+        const idLike = (value) => String(value ?? "").trim();
+        const ids = new Set(
+          [user.channelId, queryId].map(idLike).filter(Boolean),
+        );
+        const entry = entries.find((e) =>
+          [
+            e?.userId,
+            e?.ytid,
+            e?.youtubeChannelId,
+            e?.channelId,
+          ].some((v) => ids.has(idLike(v))),
+        );
+        if (entry) {
+          const freshName =
+            entry.name ||
+            entry.displayName ||
+            entry.username ||
+            entry.youtubeName ||
+            null;
+          const freshImage =
+            entry.image ||
+            entry.imageUrl ||
+            entry.avatarUrl ||
+            entry.youtubeImage ||
+            null;
+          if (freshName) user.name = freshName;
+          if (freshImage) user.image = freshImage;
+        }
+      } catch (_) {
+        // keep the snapshot's stored name/image if the leaderboard is unreachable
+      }
       sendJson(res, 200, user);
       return;
     }

@@ -363,3 +363,72 @@ test("per-user endpoint accepts a Discord userId and resolves to its channel id"
     else process.env.FIREBASE_DB_URL = originalDbUrl;
   }
 });
+
+test("per-user endpoint returns both ranks and refreshes name/avatar from the current Discord identity", async () => {
+  const originalFetch = global.fetch;
+  const originalDbUrl = process.env.FIREBASE_DB_URL;
+  process.env.FIREBASE_DB_URL = "https://elo-user-test.example";
+  const originalRead = global.fetch;
+
+  // First snapshot: old Discord name/avatar.
+  global.fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith("/leaderboard.json")) {
+      return {
+        ok: true,
+        json: async () => ({
+          a: {
+            userId: "discord-a",
+            ytid: "UC_A",
+            name: "Old Discord Name",
+            image: "https://cdn.discordapp.com/old.png",
+            youtubeName: "YT Name",
+            youtubeImage: "https://yt3.ggpht.com/yt.png",
+            subscribers: 1000,
+          },
+        }),
+      };
+    }
+    return { ok: false, status: 404 };
+  };
+  const env = { DB: createFakeD1() };
+  try {
+    await eloHandler.snapshotFromLeaderboard(env, new Date("2026-01-01T13:00:00.000Z"));
+
+    // Now the Discord user renames + changes avatar AFTER the snapshot.
+    global.fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith("/leaderboard.json")) {
+        return {
+          ok: true,
+          json: async () => ({
+            a: {
+              userId: "discord-a",
+              ytid: "UC_A",
+              name: "New Discord Name",
+              image: "https://cdn.discordapp.com/new.png",
+              youtubeName: "YT Name",
+              youtubeImage: "https://yt3.ggpht.com/yt.png",
+              subscribers: 1000,
+            },
+          }),
+        };
+      }
+      return { ok: false, status: 404 };
+    };
+
+    const res = await callHandler({ method: "GET", url: "/api/elo/user?channelId=UC_A" }, env);
+    assert.equal(res.statusCode, 200);
+    // Current Discord identity wins over the stale snapshot.
+    assert.equal(res.body.name, "New Discord Name");
+    assert.equal(res.body.image, "https://cdn.discordapp.com/new.png");
+    // Both ranks are present.
+    assert.equal(typeof res.body.latest.rank, "number");
+    assert.equal(typeof res.body.latest.subscribersRank, "number");
+    assert.equal(typeof res.body.history[0].subscribersRank, "number");
+  } finally {
+    global.fetch = originalRead;
+    if (originalDbUrl === undefined) delete process.env.FIREBASE_DB_URL;
+    else process.env.FIREBASE_DB_URL = originalDbUrl;
+  }
+});

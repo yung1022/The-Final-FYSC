@@ -170,3 +170,29 @@ test("hourBucket rounds to the top of the hour", () => {
   const bucket = eloStore.hourBucket(new Date("2026-01-01T13:45:22.123Z"));
   assert.equal(bucket, "2026-01-01T13:00:00.000Z");
 });
+
+test("each snapshot carries a displayed-subscriber rank separate from the Elo rank", () => {
+  // A has far more subscribers but stays flat; B grows steadily but stays well
+  // below A's subscriber count. So B has the higher Elo (rank 1) while A keeps
+  // the higher displayed-subscriber rank (1).
+  const history = [];
+  for (let h = 0; h <= 12; h += 1) {
+    const t = new Date(Date.UTC(2026, 0, 1, h)).toISOString();
+    history.push({ channelId: "A", snappedAt: t, subscribers: 100000 });
+    history.push({ channelId: "B", snappedAt: t, subscribers: 1000 + h * h * 200 });
+  }
+  const snapshots = eloStore.computeStrictZeroSumElo(history);
+  const latest = snapshots[snapshots.length - 1];
+  const a = latest.entries.find((e) => e.channelId === "A");
+  const b = latest.entries.find((e) => e.channelId === "B");
+
+  // Displayed-subscriber rank: A has far more subs -> #1; B -> #2.
+  assert.equal(a.subscribersRank, 1);
+  assert.equal(b.subscribersRank, 2);
+  // Elo rank: B grew steadily so it wins on Elo -> B #1, A #2.
+  assert.equal(b.rank, 1);
+  assert.equal(a.rank, 2);
+  // They are genuinely different orderings.
+  assert.notEqual(a.rank, a.subscribersRank);
+  assert.notEqual(b.rank, b.subscribersRank);
+});

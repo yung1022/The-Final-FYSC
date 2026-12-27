@@ -234,10 +234,18 @@
       </section>
 
       <section class="panel">
-        <h2>Rank history (hourly, log scale)</h2>
+        <h2>Elo rank history (hourly, log scale)</h2>
         <div class="chart-wrap" id="rank-chart"></div>
         <div class="legend">
-          <span><i style="background: #ffd479"></i>Rank (#1 at top)</span>
+          <span><i style="background: #ffd479"></i>Elo rank (#1 at top)</span>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Displayed subscriber rank history (hourly, log scale)</h2>
+        <div class="chart-wrap" id="subs-rank-chart"></div>
+        <div class="legend">
+          <span><i style="background: #a78bfa"></i>Displayed subscriber rank (#1 at top)</span>
         </div>
       </section>
     </main>
@@ -392,6 +400,7 @@
 
           document.getElementById("summary").innerHTML = `
             <div class="stat"><span>Displayed subscribers</span><strong>${fmt(latest.subscribers)}</strong></div>
+            <div class="stat"><span>Displayed subscriber rank</span><strong>#${latest.subscribersRank != null ? latest.subscribersRank : "—"}</strong></div>
             <div class="stat"><span>Elo rank</span><strong>#${latest.rank != null ? latest.rank : "—"}</strong></div>
             <div class="stat"><span>Elo</span><strong>${Number(latest.elo ?? 0).toFixed(1)}</strong></div>
             <div class="stat"><span>Elo &#177;</span><strong style="color:${(latest.eloDelta || 0) >= 0 ? "var(--green)" : "var(--red)"}">${(latest.eloDelta || 0) >= 0 ? "+" : ""}${Number(latest.eloDelta ?? 0).toFixed(1)}</strong></div>
@@ -421,7 +430,18 @@
             value: (p) => Math.log10(Math.max(p.rank, 1)),
             color: "#ffd479",
             invert: true,
-            aria: "Rank history (log scale)",
+            aria: "Elo rank history (log scale)",
+            format: (v) => `#${Math.round(Math.pow(10, v))}`,
+            timeLabel,
+            minSpan: 0.1,
+          });
+
+          // Displayed-subscriber rank history (hourly, log scale).
+          drawChart("subs-rank-chart", history, {
+            value: (p) => Math.log10(Math.max(p.subscribersRank || 1, 1)),
+            color: "#a78bfa",
+            invert: true,
+            aria: "Displayed subscriber rank history (log scale)",
             format: (v) => `#${Math.round(Math.pow(10, v))}`,
             timeLabel,
             minSpan: 0.1,
