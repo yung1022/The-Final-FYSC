@@ -17,6 +17,8 @@ name: Daily FYSC Livestream
 #                             -> Stream settings). Required for the built-in stream.
 #   DAILY_FYSC_STREAM_COMMAND optional custom launcher to use instead of the
 #                             built-in renderer.
+#   DAILY_FYSC_BGM_URL        optional background-music URL (or commit
+#                             assets/daily-fysc-bgm.mp3 to the repo).
 
 on:
   schedule:
@@ -85,6 +87,9 @@ jobs:
           # The renderer re-fetches the leaderboard every REFRESH_SECONDS (15s).
           REFRESH_SECONDS: ${{ vars.DAILY_FYSC_REFRESH_SECONDS || '15' }}
           SCENE_SECONDS: ${{ vars.DAILY_FYSC_SCENE_SECONDS }}
+          # Background music: a URL to a royalty-free audio track (or commit
+          # assets/daily-fysc-bgm.mp3 and leave this empty).
+          BGM_URL: ${{ vars.DAILY_FYSC_BGM_URL }}
         run: |
           echo "shouldStream=true — starting Daily FYSC livestream for the admin-set duration."
 
@@ -109,6 +114,7 @@ jobs:
             export OUTPUT_HEIGHT="${OUTPUT_HEIGHT:-1920}"
             export REFRESH_SECONDS
             export SCENE_SECONDS
+            export BGM_URL
             export API_URL
             export DAILY_FYSC_STREAM_TOKEN
             node scripts/daily-fysc-stream.mjs > stream.log 2>&1 &

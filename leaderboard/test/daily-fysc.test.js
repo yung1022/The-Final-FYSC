@@ -470,6 +470,59 @@ test("add endpoint rejects unknown command/period states cleanly and works via q
   assert.equal(added.body.entry.channelId, "UC_QUERY");
 });
 
+test("daily FYSC subscriber count starts at 0 and does not inherit the main FYSC count", async () => {
+  const originalFetch = global.fetch;
+  const originalDbUrl = process.env.FIREBASE_DB_URL;
+  process.env.FIREBASE_DB_URL = "https://daily-fysc-test.example";
+  // The main leaderboard has a huge subscriber count for this channel.
+  global.fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith("/leaderboard.json")) {
+      return {
+        ok: true,
+        json: async () => ({
+          "discord-1": {
+            userId: "discord-1",
+            ytid: "UC_MAIN",
+            youtubeChannelId: "UC_MAIN",
+            name: "Main Name",
+            youtubeName: "Main Name",
+            image: "https://yt3.ggpht.com/main=s176",
+            youtubeImage: "https://yt3.ggpht.com/main=s176",
+            subscribers: 999999,
+            growth: 5000,
+            offlineduration: 0,
+          },
+        }),
+      };
+    }
+    // YouTube profile fetch (name/avatar) — no subscriber count here.
+    return { ok: false, status: 404 };
+  };
+
+  const env = createD1Env();
+  await store.activatePeriod(
+    env,
+    (await store.createPeriod(env, { name: "Independent", durationHours: 24 })).id,
+  );
+
+  try {
+    const added = await callHandler(dailyFysc, {
+      method: "POST",
+      url: "/api/daily-fysc/add",
+      body: { channelId: "UC_MAIN" },
+      env,
+    });
+    assert.equal(added.statusCode, 200);
+    // Starts at 0 — NOT the 999,999 from the main leaderboard.
+    assert.equal(added.body.entry.subscribers, 0);
+  } finally {
+    global.fetch = originalFetch;
+    if (originalDbUrl === undefined) delete process.env.FIREBASE_DB_URL;
+    else process.env.FIREBASE_DB_URL = originalDbUrl;
+  }
+});
+
 test("stream start/stop is reflected in stream-status and protected by token", async () => {
   const env = createD1Env({ DAILY_FYSC_STREAM_TOKEN: "stream-token" });
   const period = await store.createPeriod(env, {

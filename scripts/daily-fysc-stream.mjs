@@ -127,29 +127,28 @@ function frameShell(title, subtitle, body, accent = COLORS.cyan, footer = "") {
 }
 
 // ---------------------------------------------------------------------------
-// Avatar handling: download each avatar once, then reference the local file
-// from the SVG (rsvg-convert cannot reliably fetch remote images).
+// Avatar handling: download each avatar once and embed it in the SVG as a
+// base64 data URI. rsvg-convert / frugal librsvg cannot reliably load remote
+// images OR file:// URLs, so a data URI is the only dependable way to show the
+// user's profile picture in the live.
 // ---------------------------------------------------------------------------
-const avatarCache = new Map(); // url -> local file path (or null)
-const AVATAR_DIR = path.join(os.tmpdir(), 'daily-fysc-avatars');
+const avatarCache = new Map(); // url -> data URI (or null)
 
 async function downloadAvatar(url) {
   if (!url) return null;
   if (avatarCache.has(url)) return avatarCache.get(url);
   try {
-    fs.mkdirSync(AVATAR_DIR, { recursive: true });
     const response = await fetch(url);
     if (!response.ok) {
       avatarCache.set(url, null);
       return null;
     }
-    const contentType = response.headers.get('content-type') || '';
-    const ext = /png/i.test(contentType) ? 'png' : /webp/i.test(contentType) ? 'webp' : 'jpg';
-    const file = path.join(AVATAR_DIR, `${Math.abs(hash(url)).toString(36)}.${ext}`);
+    const contentType = (response.headers.get('content-type') || 'image/jpeg').split(';')[0].trim();
+    const mime = /^image\//.test(contentType) ? contentType : 'image/jpeg';
     const bytes = Buffer.from(await response.arrayBuffer());
-    fs.writeFileSync(file, bytes);
-    avatarCache.set(url, file);
-    return file;
+    const dataUri = `data:${mime};base64,${bytes.toString('base64')}`;
+    avatarCache.set(url, dataUri);
+    return dataUri;
   } catch (_) {
     avatarCache.set(url, null);
     return null;
@@ -168,16 +167,15 @@ function avatar(x, y, size, url, label) {
   const initial = label
     ? esc(String(label).trim().charAt(0).toUpperCase() || '?')
     : '?';
-  const localFile = url ? avatarCache.get(url) : null;
-  if (!localFile) {
+  const dataUri = url ? avatarCache.get(url) : null;
+  if (!dataUri) {
     return `<circle cx="${x + size / 2}" cy="${y + size / 2}" r="${size / 2}" fill="#16304a" stroke="${COLORS.cyan}" stroke-width="3"/>
       <text x="${x + size / 2}" y="${y + size / 2 + size * 0.14}" text-anchor="middle" font-family="Manrope, Arial, sans-serif" font-size="${size * 0.5}" font-weight="800" fill="${COLORS.ink}">${initial}</text>`;
   }
   const id = `av${Math.abs(hash(String(url)))}${x}${y}`;
-  const href = `file://${localFile}`;
   return `<defs><clipPath id="${id}"><circle cx="${x + size / 2}" cy="${y + size / 2}" r="${size / 2}"/></clipPath></defs>
     <circle cx="${x + size / 2}" cy="${y + size / 2}" r="${size / 2}" fill="#16304a" stroke="${COLORS.cyan}" stroke-width="3"/>
-    <image href="${esc(href)}" x="${x}" y="${y}" width="${size}" height="${size}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})"/>`;
+    <image href="${esc(dataUri)}" x="${x}" y="${y}" width="${size}" height="${size}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})"/>`;
 }
 
 function hash(str) {
@@ -378,6 +376,39 @@ function decodeFrameToRgb(imageFile) {
   });
 }
 
+/**
+ * Resolve the background-music file for the stream, if any.
+ * - BGM_FILE: path to a local audio file.
+ * - BGM_URL: an audio URL to download (e.g. a royalty-free track).
+ * - assets/daily-fysc-bgm.mp3 in the repo (if present).
+ * Returns the path to a local audio file, or null to fall back to silence.
+ */
+async function resolveBgmFile(tmpDir) {
+  const explicit = process.env.BGM_FILE || process.env.DAILY_FYSC_BGM_FILE || '';
+  if (explicit && fs.existsSync(explicit)) return explicit;
+
+  const bundled = path.join(process.cwd(), 'assets', 'daily-fysc-bgm.mp3');
+  if (fs.existsSync(bundled)) return bundled;
+
+  const url = process.env.BGM_URL || process.env.DAILY_FYSC_BGM_URL || '';
+  if (!url) return null;
+  try {
+    const response = await fetch(url);
+    if (!response.ok) {
+      console.error(`daily-fysc-stream: BGM download failed (HTTP ${response.status})`);
+      return null;
+    }
+    const contentType = response.headers.get('content-type') || '';
+    const ext = /ogg/i.test(contentType) ? 'ogg' : /wav/i.test(contentType) ? 'wav' : 'mp3';
+    const file = path.join(tmpDir, `bgm.${ext}`);
+    fs.writeFileSync(file, Buffer.from(await response.arrayBuffer()));
+    return file;
+  } catch (error) {
+    console.error(`daily-fysc-stream: BGM download failed: ${error.message}`);
+    return null;
+  }
+}
+
 function computeEffectiveDuration() {
   let effectiveDuration = DURATION;
   if (process.env.STREAM_ENDS_AT) {
@@ -419,6 +450,25 @@ async function main() {
   // current scene image whenever the data refreshes every REFRESH_SECONDS —
   // no reconnect (which would keep YouTube at "Preparing stream"), and no
   // concat-playlist re-reading quirks (which made the data vanish).
+  //
+  // Background music: if BGM_FILE (a local audio file) or BGM_URL (an audio
+  // URL the runner downloads) is set, loop it as the audio track; otherwise we
+  // fall back to silent stereo audio so the stream always has an audio stream.
+  const bgmFile = await resolveBgmFile(tmpDir);
+  const audioArgs = bgmFile
+    ? [
+        "-stream_loop", "-1",
+        "-i", bgmFile,
+        "-filter_complex", "[1:a]volume=0.25,aresample=44100[aout]",
+        "-map", "0:v:0",
+        "-map", "[aout]",
+      ]
+    : [
+        "-f", "lavfi",
+        "-i", "anullsrc=r=44100:cl=stereo",
+      ];
+  console.log(`daily-fysc-stream: audio = ${bgmFile ? `BGM (${bgmFile})` : 'silent'}`);
+
   const streamArgs = [
     "-y",
     "-f", "rawvideo",
@@ -426,8 +476,7 @@ async function main() {
     "-s", `${WIDTH}x${HEIGHT}`,
     "-r", String(FPS),
     "-i", "pipe:0",
-    "-f", "lavfi",
-    "-i", "anullsrc=r=44100:cl=stereo",
+    ...audioArgs,
     "-t", String(computeEffectiveDuration()),
     "-c:v", "libx264",
     "-preset", "veryfast",

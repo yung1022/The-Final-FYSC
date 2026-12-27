@@ -3,9 +3,6 @@ const {
   requireDiscordSession,
 } = require("./lib/discord-auth");
 const {
-  displayedSubscribers: mainDisplayedSubscribers,
-} = require("../lib/offline-growth");
-const {
   fetchYouTubeChannelProfileWithSource,
 } = require("../lib/youtube-channel");
 const store = require("./lib/daily-fysc-store");
@@ -72,37 +69,6 @@ function getPostCommands(commands = configuredPostCommands) {
     seenIds.add(id);
     return { id, name, multiplier };
   });
-}
-
-async function readMainLeaderboardEntries() {
-  const FIREBASE_URL = process.env.FIREBASE_DB_URL?.replace(/\/$/, "");
-  if (!FIREBASE_URL) return [];
-  try {
-    const response = await fetch(`${FIREBASE_URL}/leaderboard.json`);
-    if (!response.ok) return [];
-    const data = await response.json();
-    if (!data) return [];
-    return Object.entries(data).map(([key, value]) => {
-      const entry = value && typeof value === "object" ? value : {};
-      return { ...entry, userId: entry.userId || key };
-    });
-  } catch (_) {
-    return [];
-  }
-}
-
-async function findMainEntryByChannelId(channelId) {
-  const entries = await readMainLeaderboardEntries();
-  const clean = String(channelId ?? "").trim();
-  if (!clean) return null;
-  return (
-    entries.find((entry) => {
-      const storedId = String(
-        entry?.ytid ?? entry?.youtubeChannelId ?? entry?.channelId ?? "",
-      ).trim();
-      return storedId === clean;
-    }) || null
-  );
 }
 
 function publicEntryView(entry) {
@@ -240,20 +206,12 @@ async function handleAdd(req, res, url, channelIdFromPath) {
 
   const session = getSessionFromRequest(req);
   const existing = await store.getEntry(req.env, period.id, channelId);
-  const mainEntry = await findMainEntryByChannelId(channelId);
 
-  let name =
-    sanitizeString(body.name) ||
-    existing?.name ||
-    mainEntry?.youtubeName ||
-    mainEntry?.name ||
-    null;
-  let image =
-    sanitizeString(body.image) ||
-    existing?.image ||
-    mainEntry?.youtubeImage ||
-    mainEntry?.image ||
-    null;
+  // Daily FYSC is completely independent from the Discord/main FYSC: the
+  // subscriber count starts at 0 and is only grown by Daily FYSC posts. We
+  // never copy the main leaderboard's subscriber count.
+  let name = sanitizeString(body.name) || existing?.name || null;
+  let image = sanitizeString(body.image) || existing?.image || null;
   if (!name || !image) {
     const { profile } = await fetchYouTubeChannelProfileWithSource(channelId);
     name = name || profile.name || null;
@@ -265,8 +223,6 @@ async function handleAdd(req, res, url, channelIdFromPath) {
     subscribers = sanitizeNumber(body.subscribers, 0);
   } else if (existing) {
     subscribers = existing.subscribers;
-  } else if (mainEntry) {
-    subscribers = mainDisplayedSubscribers(mainEntry);
   } else {
     subscribers = 0;
   }
