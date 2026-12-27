@@ -6,6 +6,7 @@ import discordCallback from '../server-handlers/discord/callback.js';
 import discordMe from '../server-handlers/discord/me.js';
 import youtubePost from '../server-handlers/yt/post/[channelId].js';
 import dailyFysc from '../server-handlers/daily-fysc.js';
+import elo from '../server-handlers/elo.js';
 import { rollPeriods } from '../server-handlers/lib/daily-fysc-store.js';
 import { runHandler } from './node-handler.js';
 
@@ -32,6 +33,12 @@ const routes = new Map([
   ['/api/daily-fysc/admin', api(dailyFysc)],
   ['/api/daily-fysc/stream', api(dailyFysc)],
   ['/api/daily-fysc/stream-status', api(dailyFysc)],
+  ['/api/elo', api(elo)],
+  ['/api/elo/history', api(elo)],
+  ['/api/elo/gains', api(elo)],
+  ['/api/elo/hourly-gain', api(elo)],
+  ['/api/elo/daily-gain', api(elo)],
+  ['/api/elo/snapshot', api(elo)],
 ]);
 
 function matchRoute(path) {
@@ -185,6 +192,15 @@ export default {
       if (rolled.created && rolled.period) console.log(`Started Daily FYSC period ${rolled.period.id}`);
     } catch (error) {
       console.error('Daily FYSC period roll failed', error);
+    }
+
+    // Elo: snapshot every channel's subscriber count each hour into D1 so the
+    // Elo + hourly/daily sub gain pages have history to compute from.
+    try {
+      const snap = await elo.snapshotFromLeaderboard(env, new Date(controller.scheduledTime));
+      console.log(`Elo snapshot: ${snap.written} channels at ${snap.at}`);
+    } catch (error) {
+      console.error('Elo hourly snapshot failed', error);
     }
   },
 };

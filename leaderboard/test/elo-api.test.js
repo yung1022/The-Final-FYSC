@@ -1,0 +1,169 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const eloHandler = require("../../server-handlers/elo.js");
+
+function createFakeD1() {
+  const rows = new Map(); // key: `${channelId}:${snappedAt}` -> row
+  const norm = (s) => String(s).replace(/\s+/g, " ").trim();
+  return {
+    _rows: rows,
+    prepare(sql) {
+      let bound = [];
+      const text = norm(sql);
+      return {
+        bind(...params) {
+          bound = params;
+          return this;
+        },
+        async run() {
+          if (
+            /^CREATE TABLE IF NOT EXISTS/i.test(text) ||
+            /^CREATE INDEX IF NOT EXISTS/i.test(text)
+          )
+            return { success: true };
+          if (/^INSERT INTO sub_history \(/i.test(text)) {
+            const [channelId, snappedAt, subscribers, name, image] = bound;
+            rows.set(`${channelId}:${snappedAt}`, {
+              channel_id: channelId,
+              snapped_at: snappedAt,
+              subscribers,
+              name,
+              image,
+            });
+            return { success: true };
+          }
+          if (/^INSERT INTO sub_history_meta/i.test(text))
+            return { success: true };
+          throw new Error(`Unsupported run SQL: ${text}`);
+        },
+        async all() {
+          if (
+            /^SELECT channel_id, snapped_at, subscribers, name, image FROM sub_history ORDER BY/i.test(
+              text,
+            )
+          ) {
+            return {
+              results: [...rows.values()].sort(
+                (a, b) =>
+                  a.snapped_at.localeCompare(b.snapped_at) ||
+                  a.channel_id.localeCompare(b.channel_id),
+              ),
+            };
+          }
+          throw new Error(`Unsupported all SQL: ${text}`);
+        },
+        async first() {
+          return null;
+        },
+      };
+    },
+    async batch(statements) {
+      for (const s of statements) await s.run();
+    },
+  };
+}
+
+function callHandler(reqObj, env) {
+  return new Promise((resolve) => {
+    const result = { statusCode: 200, body: null };
+    const req = { method: "GET", url: "/api/elo", headers: {}, env, ...reqObj };
+    const res = {
+      setHeader() {},
+      writeHead(code) {
+        result.statusCode = code;
+      },
+      end(payload) {
+        result.body = payload ? JSON.parse(payload) : null;
+        resolve(result);
+      },
+    };
+    eloHandler(req, res);
+  });
+}
+
+test("snapshotFromLeaderboard writes hours and /api/elo returns the strict zero-sum leaderboard", async () => {
+  const originalFetch = global.fetch;
+  const originalDbUrl = process.env.FIREBASE_DB_URL;
+  process.env.FIREBASE_DB_URL = "https://elo-test.example";
+  global.fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith("/leaderboard.json")) {
+      return {
+        ok: true,
+        json: async () => ({
+          a: {
+            userId: "a",
+            ytid: "UC_A",
+            name: "Alpha",
+            subscribers: 1000,
+            youtubeName: "Alpha",
+          },
+          b: {
+            userId: "b",
+            ytid: "UC_B",
+            name: "Beta",
+            subscribers: 2000,
+            youtubeName: "Beta",
+          },
+        }),
+      };
+    }
+    return { ok: false, status: 404 };
+  };
+
+  const env = { DB: createFakeD1() };
+  try {
+    await eloHandler.snapshotFromLeaderboard(
+      env,
+      new Date("2026-01-01T13:10:00.000Z"),
+    );
+    await eloHandler.snapshotFromLeaderboard(
+      env,
+      new Date("2026-01-01T14:05:00.000Z"),
+    );
+
+    const res = await callHandler({ method: "GET", url: "/api/elo" }, env);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.poolMode, "zerosum");
+    assert.equal(res.body.entries.length, 2);
+    const pool = res.body.entries.reduce((s, e) => s + e.elo, 0);
+    assert.ok(Math.abs(pool - 2400) < 0.5, `pool ${pool}`);
+    assert.equal(res.body.entries[0].rank, 1);
+  } finally {
+    global.fetch = originalFetch;
+    if (originalDbUrl === undefined) delete process.env.FIREBASE_DB_URL;
+    else process.env.FIREBASE_DB_URL = originalDbUrl;
+  }
+});
+
+test("snapshot endpoint is protected by token", async () => {
+  const env = { DB: createFakeD1(), DAILY_FYSC_STREAM_TOKEN: "tok" };
+  const denied = await callHandler(
+    { method: "POST", url: "/api/elo/snapshot" },
+    env,
+  );
+  assert.equal(denied.statusCode, 403);
+});
+
+test("gains endpoints return hourly and daily arrays", async () => {
+  const env = { DB: createFakeD1() };
+  const hourly = await callHandler(
+    { method: "GET", url: "/api/elo/hourly-gain" },
+    env,
+  );
+  assert.equal(hourly.statusCode, 200);
+  assert.ok(Array.isArray(hourly.body.gains));
+  const daily = await callHandler(
+    { method: "GET", url: "/api/elo/daily-gain" },
+    env,
+  );
+  assert.equal(daily.statusCode, 200);
+  assert.ok(Array.isArray(daily.body.gains));
+  const gains = await callHandler(
+    { method: "GET", url: "/api/elo/gains" },
+    env,
+  );
+  assert.equal(gains.statusCode, 200);
+  assert.ok(Array.isArray(gains.body.hourly));
+  assert.ok(Array.isArray(gains.body.daily));
+});

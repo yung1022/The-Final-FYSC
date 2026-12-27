@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>FYSC Elo Leaderboard</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --ink: #f4f9fc;
+        --muted: #9ab1c6;
+        --bg: #08131d;
+        --line: #1d3447;
+        --cyan: #65dbff;
+        --green: #79e7ad;
+        --red: #ff8989;
+        --gold: #ffd479;
+        --violet: #a78bfa;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: linear-gradient(135deg, #07111a, #101f2c 58%, #07111a);
+        color: var(--ink);
+        font-family: "Manrope", sans-serif;
+      }
+      main {
+        width: min(1040px, calc(100% - 32px));
+        margin: 0 auto;
+        padding: 24px 0 64px;
+      }
+      nav {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-bottom: 16px;
+        flex-wrap: wrap;
+      }
+      nav a {
+        color: var(--ink);
+        text-decoration: none;
+        border: 1px solid var(--line);
+        background: #0d1b26;
+        padding: 9px 12px;
+        border-radius: 6px;
+        font-weight: 700;
+        font-size: 13px;
+      }
+      nav a.is-current {
+        border-color: var(--cyan);
+        color: var(--cyan);
+      }
+      .panel {
+        border: 1px solid var(--line);
+        background: rgba(13, 29, 42, 0.92);
+        padding: clamp(20px, 4vw, 36px);
+        box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
+        margin-bottom: 18px;
+      }
+      h1 {
+        margin: 0 0 6px;
+        font-size: clamp(24px, 4vw, 40px);
+        font-weight: 800;
+      }
+      .muted {
+        color: var(--muted);
+        font-size: 13px;
+        line-height: 1.55;
+      }
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+        gap: 12px;
+        margin-top: 16px;
+      }
+      .stat {
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 14px 16px;
+        background: rgba(255, 255, 255, 0.02);
+      }
+      .stat span {
+        display: block;
+        color: var(--muted);
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+      }
+      .stat strong {
+        display: block;
+        margin-top: 6px;
+        font-size: 26px;
+        font-weight: 800;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 14px;
+        font-size: 13px;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 10px 8px;
+        border-bottom: 1px solid var(--line);
+      }
+      th {
+        color: var(--muted);
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+      }
+      td.num,
+      th.num {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      .rank {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 26px;
+        height: 26px;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.06);
+        font-weight: 800;
+      }
+      .rank.top {
+        background: var(--gold);
+        color: #1b1300;
+      }
+      .who {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .avatar {
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        object-fit: cover;
+        border: 1px solid var(--line);
+        background: #142738;
+      }
+      .name {
+        font-weight: 800;
+      }
+      .tier {
+        display: inline-block;
+        margin-left: 6px;
+        padding: 2px 7px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        border: 1px solid var(--line);
+      }
+      .tier.grandmaster {
+        color: var(--gold);
+        border-color: rgba(255, 212, 121, 0.5);
+      }
+      .tier.diamond {
+        color: var(--cyan);
+        border-color: rgba(101, 219, 255, 0.5);
+      }
+      .tier.platinum {
+        color: var(--green);
+        border-color: rgba(121, 231, 173, 0.5);
+      }
+      .tier.gold {
+        color: var(--gold);
+        border-color: rgba(255, 212, 121, 0.35);
+      }
+      .tier.challenger {
+        color: var(--muted);
+      }
+      .delta {
+        font-weight: 800;
+      }
+      .delta.up {
+        color: var(--green);
+      }
+      .delta.down {
+        color: var(--red);
+      }
+      .delta.flat {
+        color: var(--muted);
+      }
+      #status {
+        color: var(--muted);
+        margin: 12px 0 0;
+        min-height: 20px;
+      }
+      #status.error {
+        color: var(--red);
+      }
+      .empty {
+        color: var(--muted);
+        padding: 18px 0;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <nav>
+        <a href="/stats">Stats</a>
+        <a href="/stats/global.html">Global</a>
+        <a href="/stats/users.html">Users</a>
+        <a class="is-current" href="/stats/elo.html">Elo</a>
+        <a href="/stats/hourly-gain.html">Hourly gain</a>
+        <a href="/stats/daily-gain.html">Daily gain</a>
+        <a href="/stats/weather.html">Weather</a>
+      </nav>
+
+      <section class="panel">
+        <h1>FYSC Elo Leaderboard</h1>
+        <p class="muted">
+          Strict zero-sum Elo — every hour all channels' subscriber counts are
+          snapshotted and rated against each other; the total Elo pool is
+          conserved (no pool drift).
+        </p>
+        <div class="stats" id="summary"></div>
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Channel</th>
+              <th class="num">Elo</th>
+              <th class="num">±</th>
+              <th class="num">Subscribers</th>
+            </tr>
+          </thead>
+          <tbody id="body"></tbody>
+        </table>
+        <p id="status">Loading Elo data...</p>
+      </section>
+    </main>
+
+    <script src="/api-config.js"></script>
+    <script>
+      const statusEl = document.getElementById("status");
+      const summaryEl = document.getElementById("summary");
+      const bodyEl = document.getElementById("body");
+
+      function esc(v) {
+        return String(v ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+      function fmt(n) {
+        const x = Number(n);
+        return Number.isFinite(x) ? Math.round(x).toLocaleString() : "0";
+      }
+      function fmtSigned(n) {
+        const x = Number(n);
+        if (!Number.isFinite(x)) return "—";
+        return (x > 0 ? "+" : "") + x.toFixed(1);
+      }
+      function tier(elo) {
+        if (elo >= 1450) return { label: "Grandmaster", cls: "grandmaster" };
+        if (elo >= 1320) return { label: "Diamond", cls: "diamond" };
+        if (elo >= 1220) return { label: "Platinum", cls: "platinum" };
+        if (elo >= 1120) return { label: "Gold", cls: "gold" };
+        return { label: "Challenger", cls: "challenger" };
+      }
+
+      async function load() {
+        try {
+          const response = await window.FYSC_FETCH("/api/elo", {
+            cache: "no-store",
+          });
+          if (!response.ok)
+            throw new Error(`Elo API returned HTTP ${response.status}`);
+          const data = await response.json();
+          const entries = data.entries || [];
+          const total = Number(data.totalPool ?? entries.length * 1200);
+          const avg = entries.length ? total / entries.length : 0;
+
+          summaryEl.innerHTML = `
+            <div class="stat"><span>Channels</span><strong>${entries.length}</strong></div>
+            <div class="stat"><span>Total Elo pool (conserved)</span><strong>${fmt(total)}</strong></div>
+            <div class="stat"><span>Average Elo</span><strong>${avg.toFixed(1)}</strong></div>
+            <div class="stat"><span>Snapshot</span><strong>${data.snappedAt ? new Date(data.snappedAt).toLocaleString() : "—"}</strong></div>
+          `;
+
+          if (!entries.length) {
+            bodyEl.innerHTML =
+              '<tr><td colspan="5" class="empty">No Elo snapshots yet. They are recorded every hour.</td></tr>';
+          } else {
+            bodyEl.innerHTML = entries
+              .map((e) => {
+                const t = tier(e.elo);
+                const up = e.eloDelta > 0.05;
+                const down = e.eloDelta < -0.05;
+                const deltaCls = up ? "up" : down ? "down" : "flat";
+                const avatar = e.image
+                  ? `<img class="avatar" src="${esc(e.image)}" alt="" referrerpolicy="no-referrer" />`
+                  : '<span class="avatar"></span>';
+                return `
+                <tr>
+                  <td><span class="rank ${e.rank <= 3 ? "top" : ""}">${e.rank}</span></td>
+                  <td>
+                    <div class="who">${avatar}<span class="name">${esc(e.name || e.channelId)}</span><span class="tier ${t.cls}">${t.label}</span></div>
+                  </td>
+                  <td class="num">${Number(e.elo).toFixed(1)}</td>
+                  <td class="num"><span class="delta ${deltaCls}">${fmtSigned(e.eloDelta)}</span></td>
+                  <td class="num">${fmt(e.subscribers)}</td>
+                </tr>`;
+              })
+              .join("");
+          }
+
+          statusEl.className = "";
+          statusEl.textContent = data.snappedAt
+            ? `Updated ${new Date(data.snappedAt).toLocaleString()} · mode: strict zero-sum`
+            : "No snapshots yet.";
+        } catch (error) {
+          statusEl.className = "error";
+          statusEl.textContent = error.message || "Failed to load Elo";
+        }
+      }
+
+      load();
+      setInterval(load, 60000);
+    </script>
+  </body>
+</html>

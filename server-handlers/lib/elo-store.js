@@ -1,0 +1,444 @@
+/**
+ * FYSC Elo + subscriber history (Cloudflare D1).
+ *
+ * Every hour a cron snapshots every channel's subscriber count into
+ * `sub_history`. From that history we compute:
+ *   - the user Elo leaderboard (strict zero-sum mode from the FYSC S1 Daily
+ *     Elo Tracker: pairwise multi-player Elo, no pool drift)
+ *   - hourly sub gain (current hour minus previous hour)
+ *   - daily sub gain (today's latest minus the same hour yesterday / day start)
+ *
+ * Strict zero-sum mode: the pairwise Elo deltas are exactly balanced so the
+ * total Elo pool is conserved (no per-player pool shift).
+ */
+
+const { currentUnixTime } = require("../../lib/offline-growth");
+
+const BASE_ELO = 1200;
+const K_FACTOR = 32;
+// Strict zero-sum is the only pool mode used here.
+const POOL_MODE = "zerosum";
+
+function getDb(env) {
+  const db = env?.DB || env?.DAILY_FYSC_DB || null;
+  if (!db || typeof db.prepare !== "function") {
+    const error = new Error(
+      "Elo database binding (DB) is not configured",
+    );
+    error.statusCode = 500;
+    throw error;
+  }
+  return db;
+}
+
+const SCHEMA_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS sub_history (
+    channel_id TEXT NOT NULL,
+    snapped_at TEXT NOT NULL,      -- ISO hour bucket, e.g. 2026-12-27T13:00:00.000Z
+    subscribers REAL NOT NULL DEFAULT 0,
+    name TEXT,
+    image TEXT,
+    PRIMARY KEY (channel_id, snapped_at)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_sub_history_time ON sub_history(snapped_at)`,
+  `CREATE TABLE IF NOT EXISTS sub_history_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+];
+
+const schemaReady = new WeakSet();
+
+async function ensureSchema(env) {
+  const db = getDb(env);
+  if (typeof db.batch === "function") {
+    await db.batch(SCHEMA_STATEMENTS.map((sql) => db.prepare(sql)));
+  } else {
+    for (const sql of SCHEMA_STATEMENTS) {
+      await db.prepare(sql).run();
+    }
+  }
+}
+
+async function withSchema(env) {
+  const db = getDb(env);
+  if (!schemaReady.has(db)) {
+    await ensureSchema(env);
+    schemaReady.add(db);
+  }
+  return db;
+}
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+/** Round an ISO time to the top of the hour (the snapshot bucket). */
+function hourBucket(date = new Date()) {
+  const d = new Date(date);
+  d.setUTCMinutes(0, 0, 0);
+  return d.toISOString();
+}
+
+function sanitizeNumber(value, fallback = 0) {
+  const numeric = Number(value ?? fallback);
+  return Number.isFinite(numeric) ? numeric : fallback;
+}
+
+function sanitizeString(value) {
+  if (value == null) return null;
+  const text = String(value).trim();
+  return text || null;
+}
+
+/**
+ * Snapshot every channel's displayed subscriber count into sub_history.
+ * `entries` is an array of { channelId, subscribers, name, image }.
+ * Returns the number of rows written.
+ */
+async function recordSnapshot(env, entries, date = new Date()) {
+  const db = await withSchema(env);
+  const bucket = hourBucket(date);
+  let written = 0;
+  for (const entry of entries) {
+    const channelId = sanitizeString(entry?.channelId);
+    if (!channelId) continue;
+    const subscribers = sanitizeNumber(entry?.subscribers ?? entry?.subscribersCount ?? 0, 0);
+    await db
+      .prepare(
+        `INSERT INTO sub_history (channel_id, snapped_at, subscribers, name, image)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(channel_id, snapped_at) DO UPDATE SET
+           subscribers = excluded.subscribers,
+           name = excluded.name,
+           image = excluded.image`,
+      )
+      .bind(
+        channelId,
+        bucket,
+        subscribers,
+        sanitizeString(entry?.name),
+        sanitizeString(entry?.image),
+      )
+      .run();
+    written += 1;
+  }
+  await db
+    .prepare(
+      `INSERT INTO sub_history_meta (key, value, updated_at) VALUES ('last_snapshot', ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    )
+    .bind(bucket, nowIso())
+    .run();
+  return written;
+}
+
+/** Read all history rows (ordered by time then channel). */
+async function listHistory(env) {
+  const db = await withSchema(env);
+  const result = await db
+    .prepare(
+      "SELECT channel_id, snapped_at, subscribers, name, image FROM sub_history ORDER BY snapped_at ASC, channel_id ASC",
+    )
+    .all();
+  return (result?.results || []).map((row) => ({
+    channelId: row.channel_id,
+    snappedAt: row.snapped_at,
+    subscribers: sanitizeNumber(row.subscribers, 0),
+    name: row.name || null,
+    image: row.image || null,
+  }));
+}
+
+/**
+ * Build per-hour series from the history: buckets sorted ascending, each with
+ * a Map(channelId -> entry).
+ */
+function groupHistory(rows) {
+  const byBucket = new Map();
+  const channelMeta = new Map();
+  for (const row of rows) {
+    if (!byBucket.has(row.snappedAt)) byBucket.set(row.snappedAt, new Map());
+    byBucket.get(row.snappedAt).set(row.channelId, row);
+    if (!channelMeta.has(row.channelId)) {
+      channelMeta.set(row.channelId, {
+        channelId: row.channelId,
+        name: row.name || null,
+        image: row.image || null,
+      });
+    } else {
+      const meta = channelMeta.get(row.channelId);
+      if (!meta.name && row.name) meta.name = row.name;
+      if (!meta.image && row.image) meta.image = row.image;
+    }
+  }
+  const buckets = [...byBucket.keys()].sort();
+  return { buckets, byBucket, channelMeta };
+}
+
+/**
+ * Strict Zero-Sum Elo.
+ *
+ * For each hour bucket after the first, every active pair (A, B) computes the
+ * standard Elo expectation from their current ratings and an "actual" score
+ * derived from the performance gap (subscriber gain + growth%). Deltas are
+ * summed per player and then re-centered so the sum of all deltas is exactly
+ * zero (strict zero-sum). No pool drift is added.
+ *
+ * Returns an array of hourly snapshots:
+ *   { snappedAt, entries: [{ channelId, name, image, subscribers, gain, growthPct, elo, eloDelta, rank, prevRank }] }
+ */
+function computeStrictZeroSumElo(rows, options = {}) {
+  const baseElo = Number(options.baseElo) > 0 ? Number(options.baseElo) : BASE_ELO;
+  const kFactor = Number(options.kFactor) > 0 ? Number(options.kFactor) : K_FACTOR;
+  const { buckets, byBucket } = groupHistory(rows);
+  if (buckets.length === 0) return [];
+
+  const state = new Map(); // channelId -> { elo, lastSubs, recentGains, prevRank }
+  const snapshots = [];
+
+  buckets.forEach((bucket, dayIdx) => {
+    const dayMap = byBucket.get(bucket);
+    const active = [];
+
+    for (const [channelId, row] of dayMap.entries()) {
+      if (!state.has(channelId)) {
+        state.set(channelId, { elo: baseElo, lastSubs: null, recentGains: [], prevRank: null });
+      }
+      const st = state.get(channelId);
+      const subs = sanitizeNumber(row.subscribers, 0);
+      const gain = st.lastSubs !== null ? subs - st.lastSubs : 0;
+      const growthPct = st.lastSubs !== null && st.lastSubs > 0 ? (gain / st.lastSubs) * 100 : 0;
+
+      if (st.lastSubs !== null) {
+        st.recentGains.push(gain);
+        if (st.recentGains.length > 3) st.recentGains.shift();
+      }
+      const momentum = st.recentGains.length
+        ? st.recentGains.reduce((a, b) => a + b, 0) / st.recentGains.length
+        : 0;
+
+      active.push({
+        channelId,
+        name: row.name || null,
+        image: row.image || null,
+        subscribers: subs,
+        gain,
+        growthPct,
+        momentum,
+        prevElo: st.elo,
+        perfScore: 0,
+        elo: st.elo,
+        eloDelta: 0,
+      });
+      st.lastSubs = subs;
+    }
+
+    if (active.length === 0) return;
+
+    // Global benchmarks (same as the FYSC S1 tracker).
+    const gains = active.map((e) => e.gain);
+    const growthPcts = active.map((e) => e.growthPct);
+    const logSubsArr = active.map((e) => Math.log10(Math.max(e.subscribers, 1)));
+    const moms = active.map((e) => e.momentum);
+
+    const avg = (arr) => arr.reduce((a, b) => a + b, 0) / (arr.length || 1);
+    const globalAvgGain = avg(gains);
+    const globalMaxGain = Math.max(...gains, 1);
+    const globalGainSpan = Math.max(globalMaxGain - globalAvgGain, 1);
+
+    const globalAvgGrowthPct = avg(growthPcts);
+    const globalMaxGrowthPct = Math.max(...growthPcts, 0.01);
+    const globalGrowthSpan = Math.max(globalMaxGrowthPct - globalAvgGrowthPct, 0.01);
+
+    const globalAvgLogSubs = avg(logSubsArr);
+    const globalMaxLogSubs = Math.max(...logSubsArr, 1);
+    const globalLogSubsSpan = Math.max(globalMaxLogSubs - globalAvgLogSubs, 0.1);
+
+    const globalAvgMom = avg(moms);
+    const globalMaxMom = Math.max(...moms, 1);
+    const globalMomSpan = Math.max(globalMaxMom - globalAvgMom, 1);
+
+    const benchmark = (val, avgVal, span) => {
+      const ratio = (val - avgVal) / span;
+      return ratio >= 0 ? Math.pow(ratio, 1.15) : -Math.pow(Math.abs(ratio), 1.15);
+    };
+
+    const gainWeight = 0.5;
+    const subWeight = (1 - gainWeight) * 0.65;
+    const momWeight = (1 - gainWeight) * 0.35;
+    const rawGainWeight = gainWeight * 0.6;
+    const pctGainWeight = gainWeight * 0.4;
+
+    active.forEach((entry, idx) => {
+      const relLogSubs = benchmark(logSubsArr[idx], globalAvgLogSubs, globalLogSubsSpan);
+      if (dayIdx === 0) {
+        entry.perfScore = relLogSubs * 1.5;
+      } else {
+        const relGain = benchmark(entry.gain, globalAvgGain, globalGainSpan);
+        const relGrowthPct = benchmark(entry.growthPct, globalAvgGrowthPct, globalGrowthSpan);
+        const relMom = benchmark(entry.momentum, globalAvgMom, globalMomSpan);
+        entry.perfScore = (
+          subWeight * relLogSubs +
+          rawGainWeight * relGain +
+          pctGainWeight * relGrowthPct +
+          momWeight * relMom
+        ) * 2.2;
+      }
+    });
+
+    const n = active.length;
+    if (n > 1) {
+      active.forEach((playerA, i) => {
+        let totalDelta = 0;
+        active.forEach((playerB, j) => {
+          if (i === j) return;
+          const expectedA = 1 / (1 + Math.pow(10, (playerB.prevElo - playerA.prevElo) / 400));
+          const perfDiff = playerA.perfScore - playerB.perfScore;
+          const actualA = 1 / (1 + Math.exp(-1.5 * perfDiff));
+          totalDelta += (kFactor / (n - 1)) * (actualA - expectedA);
+        });
+        playerA.eloDelta = totalDelta;
+      });
+
+      // Strict zero-sum: re-center the deltas so the pool is conserved exactly.
+      const deltaSum = active.reduce((sum, e) => sum + e.eloDelta, 0);
+      if (deltaSum !== 0) {
+        const correction = deltaSum / n;
+        active.forEach((entry) => {
+          entry.eloDelta -= correction;
+        });
+      }
+    } else {
+      // Single channel: no opponent, strict zero-sum means no delta.
+      active.forEach((entry) => {
+        entry.eloDelta = 0;
+      });
+    }
+
+    active.forEach((entry) => {
+      entry.elo = entry.prevElo + entry.eloDelta;
+      state.get(entry.channelId).elo = entry.elo;
+    });
+
+    active.sort((a, b) => b.elo - a.elo);
+    active.forEach((entry, rankIdx) => {
+      const rank = rankIdx + 1;
+      entry.rank = rank;
+      entry.prevRank = state.get(entry.channelId).prevRank;
+      state.get(entry.channelId).prevRank = rank;
+    });
+
+    snapshots.push({ snappedAt: bucket, entries: active });
+  });
+
+  return snapshots;
+}
+
+/**
+ * Hourly sub gain: for each channel, the change between the latest bucket and
+ * the previous hour bucket.
+ */
+function computeHourlyGains(snapshots) {
+  if (!snapshots || snapshots.length === 0) return [];
+  const latest = snapshots[snapshots.length - 1];
+  const prev = snapshots[snapshots.length - 2] || null;
+  const prevByChannel = new Map((prev?.entries || []).map((e) => [e.channelId, e]));
+  return latest.entries
+    .map((entry) => {
+      const before = prevByChannel.get(entry.channelId);
+      const gain = before ? entry.subscribers - before.subscribers : 0;
+      return {
+        channelId: entry.channelId,
+        name: entry.name,
+        image: entry.image,
+        subscribers: entry.subscribers,
+        gain: Math.round(gain),
+        at: latest.snappedAt,
+      };
+    })
+    .sort((a, b) => b.gain - a.gain);
+}
+
+/**
+ * Daily sub gain: for each channel, today's latest subscriber count minus the
+ * earliest snapshot of the current UTC day (or the previous day's last value).
+ */
+function computeDailyGains(snapshots) {
+  if (!snapshots || snapshots.length === 0) return [];
+  const latest = snapshots[snapshots.length - 1];
+  const dayStartIso = `${latest.snappedAt.slice(0, 10)}T00:00:00.000Z`;
+  // Find the first snapshot on the latest day, otherwise fall back to earliest.
+  const firstOfDay =
+    snapshots.find((s) => s.snappedAt >= dayStartIso) || snapshots[0];
+  const beforeByChannel = new Map((firstOfDay?.entries || []).map((e) => [e.channelId, e]));
+  return latest.entries
+    .map((entry) => {
+      const before = beforeByChannel.get(entry.channelId);
+      const gain = before ? entry.subscribers - before.subscribers : 0;
+      return {
+        channelId: entry.channelId,
+        name: entry.name,
+        image: entry.image,
+        subscribers: entry.subscribers,
+        gain: Math.round(gain),
+        at: latest.snappedAt,
+      };
+    })
+    .sort((a, b) => b.gain - a.gain);
+}
+
+/** Latest Elo snapshot + deltas for the response. */
+function summarizeElo(snapshots) {
+  if (!snapshots || snapshots.length === 0) return { snappedAt: null, entries: [] };
+  const latest = snapshots[snapshots.length - 1];
+  const totalPool = latest.entries.reduce((s, e) => s + e.elo, 0);
+  return {
+    snappedAt: latest.snappedAt,
+    poolMode: POOL_MODE,
+    totalPool: Math.round(totalPool),
+    entries: latest.entries.map((e) => ({
+      channelId: e.channelId,
+      name: e.name,
+      image: e.image,
+      subscribers: Math.round(e.subscribers),
+      gain: Math.round(e.gain),
+      growthPct: e.growthPct,
+      elo: Math.round(e.elo * 10) / 10,
+      eloDelta: Math.round(e.eloDelta * 10) / 10,
+      rank: e.rank,
+      prevRank: e.prevRank,
+    })),
+  };
+}
+
+/** Compute everything from the stored history. */
+async function getEloData(env) {
+  const rows = await listHistory(env);
+  const snapshots = computeStrictZeroSumElo(rows);
+  return {
+    snapshots,
+    elo: summarizeElo(snapshots),
+    hourlyGains: computeHourlyGains(snapshots),
+    dailyGains: computeDailyGains(snapshots),
+  };
+}
+
+module.exports = {
+  BASE_ELO,
+  K_FACTOR,
+  POOL_MODE,
+  getDb,
+  ensureSchema,
+  withSchema,
+  hourBucket,
+  recordSnapshot,
+  listHistory,
+  groupHistory,
+  computeStrictZeroSumElo,
+  computeHourlyGains,
+  computeDailyGains,
+  summarizeElo,
+  getEloData,
+};

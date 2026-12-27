@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Daily Sub Gain</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --ink: #f4f9fc;
+        --muted: #9ab1c6;
+        --bg: #08131d;
+        --line: #1d3447;
+        --cyan: #65dbff;
+        --green: #79e7ad;
+        --red: #ff8989;
+        --gold: #ffd479;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: linear-gradient(135deg, #07111a, #101f2c 58%, #07111a);
+        color: var(--ink);
+        font-family: "Manrope", sans-serif;
+      }
+      main {
+        width: min(1040px, calc(100% - 32px));
+        margin: 0 auto;
+        padding: 24px 0 64px;
+      }
+      nav {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-bottom: 16px;
+        flex-wrap: wrap;
+      }
+      nav a {
+        color: var(--ink);
+        text-decoration: none;
+        border: 1px solid var(--line);
+        background: #0d1b26;
+        padding: 9px 12px;
+        border-radius: 6px;
+        font-weight: 700;
+        font-size: 13px;
+      }
+      nav a.is-current {
+        border-color: var(--cyan);
+        color: var(--cyan);
+      }
+      .panel {
+        border: 1px solid var(--line);
+        background: rgba(13, 29, 42, 0.92);
+        padding: clamp(20px, 4vw, 36px);
+        box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
+      }
+      h1 {
+        margin: 0 0 6px;
+        font-size: clamp(24px, 4vw, 40px);
+        font-weight: 800;
+      }
+      .muted {
+        color: var(--muted);
+        font-size: 13px;
+        line-height: 1.55;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 14px;
+        font-size: 13px;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 10px 8px;
+        border-bottom: 1px solid var(--line);
+      }
+      th {
+        color: var(--muted);
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+      }
+      td.num,
+      th.num {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      .rank {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 26px;
+        height: 26px;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.06);
+        font-weight: 800;
+      }
+      .rank.top {
+        background: var(--gold);
+        color: #1b1300;
+      }
+      .who {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .avatar {
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        object-fit: cover;
+        border: 1px solid var(--line);
+        background: #142738;
+      }
+      .name {
+        font-weight: 800;
+      }
+      .gain {
+        font-weight: 800;
+      }
+      .gain.up {
+        color: var(--green);
+      }
+      .gain.down {
+        color: var(--red);
+      }
+      #status {
+        color: var(--muted);
+        margin: 12px 0 0;
+        min-height: 20px;
+      }
+      #status.error {
+        color: var(--red);
+      }
+      .empty {
+        color: var(--muted);
+        padding: 18px 0;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <nav>
+        <a href="/stats">Stats</a>
+        <a href="/stats/global.html">Global</a>
+        <a href="/stats/users.html">Users</a>
+        <a href="/stats/elo.html">Elo</a>
+        <a href="/stats/hourly-gain.html">Hourly gain</a>
+        <a class="is-current" href="/stats/daily-gain.html">Daily gain</a>
+        <a href="/stats/weather.html">Weather</a>
+      </nav>
+
+      <section class="panel">
+        <h1>Daily Sub Gain</h1>
+        <p class="muted">
+          Subscriber change today (latest snapshot vs the start of the day's
+          first snapshot).
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Channel</th>
+              <th class="num">Daily gain</th>
+              <th class="num">Subscribers</th>
+            </tr>
+          </thead>
+          <tbody id="body"></tbody>
+        </table>
+        <p id="status">Loading daily gain...</p>
+      </section>
+    </main>
+
+    <script src="/api-config.js"></script>
+    <script>
+      const statusEl = document.getElementById("status");
+      const bodyEl = document.getElementById("body");
+
+      function esc(v) {
+        return String(v ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+      function fmt(n) {
+        const x = Number(n);
+        return Number.isFinite(x) ? Math.round(x).toLocaleString() : "0";
+      }
+
+      async function load() {
+        try {
+          const response = await window.FYSC_FETCH("/api/elo/daily-gain", {
+            cache: "no-store",
+          });
+          if (!response.ok)
+            throw new Error(`Daily gain API returned HTTP ${response.status}`);
+          const data = await response.json();
+          const gains = data.gains || [];
+
+          if (!gains.length) {
+            bodyEl.innerHTML =
+              '<tr><td colspan="4" class="empty">No daily snapshots yet. The tracker runs every hour.</td></tr>';
+          } else {
+            bodyEl.innerHTML = gains
+              .map((g, index) => {
+                const avatar = g.image
+                  ? `<img class="avatar" src="${esc(g.image)}" alt="" referrerpolicy="no-referrer" />`
+                  : '<span class="avatar"></span>';
+                const cls = g.gain > 0 ? "up" : g.gain < 0 ? "down" : "";
+                return `
+                <tr>
+                  <td><span class="rank ${index < 3 ? "top" : ""}">${index + 1}</span></td>
+                  <td><div class="who">${avatar}<span class="name">${esc(g.name || g.channelId)}</span></div></td>
+                  <td class="num"><span class="gain ${cls}">${g.gain > 0 ? "+" : ""}${fmt(g.gain)}</span></td>
+                  <td class="num">${fmt(g.subscribers)}</td>
+                </tr>`;
+              })
+              .join("");
+          }
+
+          statusEl.className = "";
+          statusEl.textContent = data.snappedAt
+            ? `Day: ${new Date(data.snappedAt).toLocaleDateString()} · snapshot ${new Date(data.snappedAt).toLocaleTimeString()}`
+            : "No snapshots yet.";
+        } catch (error) {
+          statusEl.className = "error";
+          statusEl.textContent = error.message || "Failed to load daily gain";
+        }
+      }
+
+      load();
+      setInterval(load, 60000);
+    </script>
+  </body>
+</html>

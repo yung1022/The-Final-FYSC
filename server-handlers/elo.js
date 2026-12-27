@@ -1,0 +1,143 @@
+const store = require("./lib/elo-store");
+const leaderboard = require("./leaderboard");
+
+/**
+ * Snapshot every channel's subscriber count from the main leaderboard into
+ * D1 sub_history. Called by the Worker cron every hour, and also available via
+ * POST /api/elo/snapshot (admin/token).
+ */
+async function snapshotFromLeaderboard(env, date = new Date()) {
+  const entries = await leaderboard.readEntries();
+  const mapped = entries
+    .map((entry) => ({
+      channelId: String(
+        entry?.ytid ??
+          entry?.youtubeChannelId ??
+          entry?.channelId ??
+          entry?.userId ??
+          "",
+      ).trim(),
+      subscribers: entry?.subscribers ?? 0,
+      name: entry?.youtubeName || entry?.name || null,
+      image: entry?.youtubeImage || entry?.image || null,
+    }))
+    .filter((entry) => entry.channelId);
+  const written = await store.recordSnapshot(env, mapped, date);
+  return { written, at: store.hourBucket(date), channels: mapped.length };
+}
+
+function sendJson(res, status, payload) {
+  res.writeHead(status);
+  res.end(JSON.stringify(payload));
+}
+
+function hasToken(req, url) {
+  const expected =
+    process.env.DAILY_FYSC_STREAM_TOKEN ||
+    req.env?.DAILY_FYSC_STREAM_TOKEN ||
+    "";
+  if (!expected) return false;
+  const provided =
+    String(req.headers?.["x-daily-fysc-token"] || "") ||
+    String(url.searchParams.get("token") || "");
+  return Boolean(provided) && provided === expected;
+}
+
+function isAdmin(req) {
+  const { getSessionFromRequest } = require("./lib/discord-auth");
+  const session = getSessionFromRequest(req);
+  if (!session || !session.discordUserId) return false;
+  const { readAdminAccessList } = require("./lib/daily-fysc-store");
+  return readAdminAccessList(req.env).includes(String(session.discordUserId));
+}
+
+module.exports = async function handler(req, res) {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader(
+    "Access-Control-Allow-Headers",
+    "Content-Type, Authorization, x-daily-fysc-token",
+  );
+  res.setHeader("Content-Type", "application/json");
+
+  if (req.method === "OPTIONS") {
+    res.writeHead(200);
+    res.end();
+    return;
+  }
+
+  const url = new URL(req.url, "https://example.com");
+  const pathname = url.pathname.replace(/\/+$/, "");
+
+  try {
+    if (pathname === "/api/elo/snapshot") {
+      if (req.method !== "POST" && req.method !== "GET") {
+        sendJson(res, 405, { error: "Method not allowed" });
+        return;
+      }
+      const authorized = hasToken(req, url) || isAdmin(req);
+      if (!authorized) {
+        sendJson(res, 403, {
+          error: "Snapshot token or admin access required",
+        });
+        return;
+      }
+      const result = await snapshotFromLeaderboard(req.env);
+      sendJson(res, 200, result);
+      return;
+    }
+
+    if (req.method !== "GET") {
+      sendJson(res, 405, { error: "Method not allowed" });
+      return;
+    }
+
+    if (pathname === "/api/elo") {
+      const data = await store.getEloData(req.env);
+      sendJson(res, 200, data.elo);
+      return;
+    }
+
+    if (pathname === "/api/elo/history") {
+      const data = await store.getEloData(req.env);
+      sendJson(res, 200, { snapshots: data.snapshots });
+      return;
+    }
+
+    if (pathname === "/api/elo/gains") {
+      const data = await store.getEloData(req.env);
+      sendJson(res, 200, {
+        hourly: data.hourlyGains,
+        daily: data.dailyGains,
+        snappedAt: data.elo.snappedAt,
+      });
+      return;
+    }
+
+    if (pathname === "/api/elo/hourly-gain") {
+      const data = await store.getEloData(req.env);
+      sendJson(res, 200, {
+        gains: data.hourlyGains,
+        snappedAt: data.elo.snappedAt,
+      });
+      return;
+    }
+
+    if (pathname === "/api/elo/daily-gain") {
+      const data = await store.getEloData(req.env);
+      sendJson(res, 200, {
+        gains: data.dailyGains,
+        snappedAt: data.elo.snappedAt,
+      });
+      return;
+    }
+
+    sendJson(res, 404, { error: "Not found" });
+  } catch (error) {
+    sendJson(res, error.statusCode || 500, {
+      error: error.message || "Elo request failed",
+    });
+  }
+};
+
+module.exports.snapshotFromLeaderboard = snapshotFromLeaderboard;

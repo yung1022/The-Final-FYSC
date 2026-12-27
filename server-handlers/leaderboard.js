@@ -1190,3 +1190,4 @@ module.exports.getWeatherForNation = weatherForNation;
 module.exports.attachTerritories = attachTerritories;
 module.exports.perturbCurrentHour = perturbCurrentHour;
 module.exports.refreshFallbackYouTubeProfiles = refreshFallbackYouTubeProfiles;
+module.exports.readEntries = readEntries;
