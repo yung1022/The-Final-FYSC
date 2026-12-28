@@ -105,6 +105,24 @@ module.exports = async function handler(req, res) {
       return;
     }
 
+    // Remove the earliest (inaccurate) snapshot bucket from D1.
+    if (pathname === "/api/elo/purge-first") {
+      if (req.method !== "POST" && req.method !== "GET") {
+        sendJson(res, 405, { error: "Method not allowed" });
+        return;
+      }
+      const authorized = hasToken(req, url) || isAdmin(req);
+      if (!authorized) {
+        sendJson(res, 403, {
+          error: "Purge token or admin access required",
+        });
+        return;
+      }
+      const bucket = await store.deleteFirstSnapshot(req.env);
+      sendJson(res, 200, { deletedFirstSnapshot: bucket });
+      return;
+    }
+
     if (req.method !== "GET") {
       sendJson(res, 405, { error: "Method not allowed" });
       return;
@@ -147,6 +165,99 @@ module.exports = async function handler(req, res) {
         gains: data.dailyGains,
         snappedAt: data.elo.snappedAt,
       });
+      return;
+    }
+
+    // CSV export of a user's hourly history (for bar-chart tools).
+    // GET /api/elo/user/csv?channelId=… (or ?userId=…) -> text/csv
+    // Columns: hour,subscribers,elo,elo_delta,elo_rank,subscribers_rank
+    if (pathname === "/api/elo/user/csv") {
+      const queryId = (
+        url.searchParams.get("channelId") ||
+        url.searchParams.get("userId") ||
+        ""
+      ).trim();
+      if (!queryId) {
+        sendJson(res, 400, { error: "channelId or userId is required" });
+        return;
+      }
+      let user = await store.getUserEloData(req.env, queryId);
+      if (!user.found) {
+        try {
+          const entries = await leaderboard.readEntries();
+          const idLike = (v) => String(v ?? "").trim();
+          const entry = entries.find((e) =>
+            [e?.userId, e?.ytid, e?.youtubeChannelId, e?.channelId].some(
+              (v) => idLike(v) === queryId,
+            ),
+          );
+          for (const alt of entry
+            ? [entry.ytid, entry.youtubeChannelId, entry.channelId, entry.userId]
+                .map(idLike)
+                .filter((v) => v && v !== queryId)
+            : []) {
+            user = await store.getUserEloData(req.env, alt);
+            if (user.found) break;
+          }
+        } catch (_) {}
+      }
+      if (!user.found) {
+        sendJson(res, 404, { error: "Channel not found in Elo history" });
+        return;
+      }
+      const rows = ["hour,subscribers,elo,elo_delta,elo_rank,subscribers_rank"];
+      for (const p of user.history) {
+        rows.push(
+          [
+            p.at,
+            p.subscribers,
+            p.elo,
+            p.eloDelta,
+            p.rank,
+            p.subscribersRank ?? "",
+          ].join(","),
+        );
+      }
+      const csv = rows.join("\n") + "\n";
+      res.writeHead(200, {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": `attachment; filename="fysc-elo-${user.channelId}.csv"`,
+      });
+      res.end(csv);
+      return;
+    }
+
+    // CSV export of ALL users' hourly Elo + subscriber history (for bar charts).
+    // GET /api/elo/csv -> text/csv
+    // Columns: hour,channel_id,name,subscribers,elo,elo_delta,elo_rank,subscribers_rank
+    if (pathname === "/api/elo/csv") {
+      const data = await store.getEloData(req.env);
+      const lines = [
+        "hour,channel_id,name,subscribers,elo,elo_delta,elo_rank,subscribers_rank",
+      ];
+      for (const snap of data.snapshots || []) {
+        for (const e of snap.entries) {
+          const name = String(e.name ?? "").replace(/"/g, '""');
+          lines.push(
+            [
+              snap.snappedAt,
+              e.channelId,
+              `"${name}"`,
+              Math.round(e.subscribers),
+              Math.round(e.elo * 10) / 10,
+              Math.round(e.eloDelta * 10) / 10,
+              e.rank,
+              e.subscribersRank ?? "",
+            ].join(","),
+          );
+        }
+      }
+      const csv = lines.join("\n") + "\n";
+      res.writeHead(200, {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": 'attachment; filename="fysc-elo-all-users.csv"',
+      });
+      res.end(csv);
       return;
     }
 

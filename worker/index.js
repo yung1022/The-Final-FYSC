@@ -34,12 +34,15 @@ const routes = new Map([
   ['/api/daily-fysc/stream', api(dailyFysc)],
   ['/api/daily-fysc/stream-status', api(dailyFysc)],
   ['/api/elo', api(elo)],
+  ['/api/elo/csv', api(elo)],
   ['/api/elo/history', api(elo)],
   ['/api/elo/gains', api(elo)],
   ['/api/elo/hourly-gain', api(elo)],
   ['/api/elo/daily-gain', api(elo)],
   ['/api/elo/snapshot', api(elo)],
+  ['/api/elo/purge-first', api(elo)],
   ['/api/elo/user', api(elo)],
+  ['/api/elo/user/csv', api(elo)],
 ]);
 
 function matchRoute(path) {

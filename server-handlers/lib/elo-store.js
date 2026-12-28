@@ -134,6 +134,24 @@ async function recordSnapshot(env, entries, date = new Date()) {
   return written;
 }
 
+/**
+ * Delete the earliest snapshot bucket (the first snapshot was recorded with an
+ * inaccurate subscriber count — the tracking starts from the second bucket).
+ * Returns the deleted bucket ISO string (or null if there was nothing to
+ * delete).
+ */
+async function deleteFirstSnapshot(env) {
+  const db = await withSchema(env);
+  const rows = await listHistory(env);
+  if (rows.length === 0) return null;
+  const firstBucket = rows[0].snappedAt;
+  await db
+    .prepare("DELETE FROM sub_history WHERE snapped_at = ?")
+    .bind(firstBucket)
+    .run();
+  return firstBucket;
+}
+
 /** Read all history rows (ordered by time then channel). */
 async function listHistory(env) {
   const db = await withSchema(env);
@@ -501,6 +519,7 @@ module.exports = {
   withSchema,
   hourBucket,
   recordSnapshot,
+  deleteFirstSnapshot,
   listHistory,
   groupHistory,
   computeStrictZeroSumElo,

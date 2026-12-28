@@ -34,6 +34,13 @@ function createFakeD1() {
           }
           if (/^INSERT INTO sub_history_meta/i.test(text))
             return { success: true };
+          if (/^DELETE FROM sub_history WHERE snapped_at = \?/i.test(text)) {
+            const bucket = bound[0];
+            for (const [key, row] of [...rows.entries()]) {
+              if (row.snapped_at === bucket) rows.delete(key);
+            }
+            return { success: true };
+          }
           throw new Error(`Unsupported run SQL: ${text}`);
         },
         async all() {
@@ -65,15 +72,30 @@ function createFakeD1() {
 
 function callHandler(reqObj, env) {
   return new Promise((resolve) => {
-    const result = { statusCode: 200, body: null };
+    const result = { statusCode: 200, body: null, headers: {} };
     const req = { method: "GET", url: "/api/elo", headers: {}, env, ...reqObj };
     const res = {
-      setHeader() {},
-      writeHead(code) {
+      setHeader(name, value) {
+        result.headers[String(name).toLowerCase()] = value;
+      },
+      writeHead(code, fields) {
         result.statusCode = code;
+        if (fields && typeof fields === "object") {
+          for (const [k, v] of Object.entries(fields)) {
+            result.headers[k.toLowerCase()] = v;
+          }
+        }
       },
       end(payload) {
-        result.body = payload ? JSON.parse(payload) : null;
+        if (!payload) {
+          result.body = null;
+        } else {
+          try {
+            result.body = JSON.parse(payload);
+          } catch (_) {
+            result.body = payload; // non-JSON (e.g. CSV)
+          }
+        }
         resolve(result);
       },
     };
@@ -428,6 +450,144 @@ test("per-user endpoint returns both ranks and refreshes name/avatar from the cu
     assert.equal(typeof res.body.history[0].subscribersRank, "number");
   } finally {
     global.fetch = originalRead;
+    if (originalDbUrl === undefined) delete process.env.FIREBASE_DB_URL;
+    else process.env.FIREBASE_DB_URL = originalDbUrl;
+  }
+});
+
+test("CSV export returns a per-user hourly elo + subscriber history with header row", async () => {
+  const originalFetch = global.fetch;
+  const originalDbUrl = process.env.FIREBASE_DB_URL;
+  process.env.FIREBASE_DB_URL = "https://elo-csv-test.example";
+  global.fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith("/leaderboard.json")) {
+      return {
+        ok: true,
+        json: async () => ({
+          a: { userId: "discord-a", ytid: "UC_A", name: "Alpha", subscribers: 1000 },
+          b: { userId: "discord-b", ytid: "UC_B", name: "Beta", subscribers: 2000 },
+        }),
+      };
+    }
+    return { ok: false, status: 404 };
+  };
+  const env = { DB: createFakeD1() };
+  try {
+    await eloHandler.snapshotFromLeaderboard(env, new Date("2026-01-01T13:00:00.000Z"));
+    global.fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith("/leaderboard.json")) {
+        return {
+          ok: true,
+          json: async () => ({
+            a: { userId: "discord-a", ytid: "UC_A", name: "Alpha", subscribers: 1500 },
+            b: { userId: "discord-b", ytid: "UC_B", name: "Beta", subscribers: 2000 },
+          }),
+        };
+      }
+      return { ok: false, status: 404 };
+    };
+    await eloHandler.snapshotFromLeaderboard(env, new Date("2026-01-01T14:00:00.000Z"));
+
+    const res = await callHandler(
+      { method: "GET", url: "/api/elo/user/csv?channelId=UC_A" },
+      env,
+    );
+    assert.equal(res.statusCode, 200);
+    assert.match(res.headers["content-type"], /text\/csv/);
+    const csv = res.body;
+    const lines = csv.trim().split("\n");
+    assert.equal(lines[0], "hour,subscribers,elo,elo_delta,elo_rank,subscribers_rank");
+    // One row per hourly snapshot (2 snapshots).
+    assert.equal(lines.length, 3);
+    assert.ok(lines[1].startsWith("2026-01-01T13:00:00.000Z,1000,"));
+    assert.ok(lines[2].startsWith("2026-01-01T14:00:00.000Z,1500,"));
+  } finally {
+    global.fetch = originalFetch;
+    if (originalDbUrl === undefined) delete process.env.FIREBASE_DB_URL;
+    else process.env.FIREBASE_DB_URL = originalDbUrl;
+  }
+});
+
+test("purge-first endpoint deletes the earliest snapshot bucket (token protected)", async () => {
+  const originalFetch = global.fetch;
+  const originalDbUrl = process.env.FIREBASE_DB_URL;
+  process.env.FIREBASE_DB_URL = "https://elo-purge-test.example";
+  global.fetch = async (input) => {
+    if (String(input).endsWith("/leaderboard.json")) {
+      return {
+        ok: true,
+        json: async () => ({
+          a: { userId: "a", ytid: "UC_A", subscribers: 1000 },
+        }),
+      };
+    }
+    return { ok: false, status: 404 };
+  };
+  const env = { DB: createFakeD1(), DAILY_FYSC_STREAM_TOKEN: "tok" };
+  try {
+    await eloHandler.snapshotFromLeaderboard(env, new Date("2026-01-01T13:00:00.000Z"));
+    await eloHandler.snapshotFromLeaderboard(env, new Date("2026-01-01T14:00:00.000Z"));
+    assert.equal(env.DB._rows.size, 2);
+
+    const denied = await callHandler({ method: "POST", url: "/api/elo/purge-first" }, env);
+    assert.equal(denied.statusCode, 403);
+
+    const res = await callHandler(
+      { method: "POST", url: "/api/elo/purge-first?token=tok" },
+      env,
+    );
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.deletedFirstSnapshot, "2026-01-01T13:00:00.000Z");
+    // Only the 14:00 bucket remains.
+    const remaining = [...env.DB._rows.values()].map((r) => r.snapped_at);
+    assert.deepEqual(remaining, ["2026-01-01T14:00:00.000Z"]);
+  } finally {
+    global.fetch = originalFetch;
+    if (originalDbUrl === undefined) delete process.env.FIREBASE_DB_URL;
+    else process.env.FIREBASE_DB_URL = originalDbUrl;
+  }
+});
+
+test("all-users CSV returns every channel's hourly elo + subscriber history", async () => {
+  const originalFetch = global.fetch;
+  const originalDbUrl = process.env.FIREBASE_DB_URL;
+  process.env.FIREBASE_DB_URL = "https://elo-allcsv-test.example";
+  global.fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith("/leaderboard.json")) {
+      return {
+        ok: true,
+        json: async () => ({
+          a: { userId: "a", ytid: "UC_A", name: "Alpha, Inc", subscribers: 1000 },
+          b: { userId: "b", ytid: "UC_B", name: "Beta", subscribers: 2000 },
+        }),
+      };
+    }
+    return { ok: false, status: 404 };
+  };
+  const env = { DB: createFakeD1() };
+  try {
+    await eloHandler.snapshotFromLeaderboard(env, new Date("2026-01-01T13:00:00.000Z"));
+    await eloHandler.snapshotFromLeaderboard(env, new Date("2026-01-01T14:00:00.000Z"));
+
+    const res = await callHandler({ method: "GET", url: "/api/elo/csv" }, env);
+    assert.equal(res.statusCode, 200);
+    assert.match(res.headers["content-type"], /text\/csv/);
+    const lines = String(res.body).trim().split("\n");
+    assert.equal(
+      lines[0],
+      "hour,channel_id,name,subscribers,elo,elo_delta,elo_rank,subscribers_rank",
+    );
+    // 2 snapshots × 2 channels = 4 rows + header.
+    assert.equal(lines.length, 5);
+    assert.ok(lines.some((l) => l.includes("UC_A")));
+    assert.ok(lines.some((l) => l.includes("UC_B")));
+    // Name with a comma is quoted.
+    assert.ok(lines.some((l) => l.includes('"Alpha, Inc"')));
+  } finally {
+    global.fetch = originalFetch;
     if (originalDbUrl === undefined) delete process.env.FIREBASE_DB_URL;
     else process.env.FIREBASE_DB_URL = originalDbUrl;
   }

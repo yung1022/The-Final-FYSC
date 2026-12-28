@@ -231,6 +231,27 @@
         font-weight: 700;
         font-size: 13px;
       }
+      .download-row {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-top: 14px;
+      }
+      .download-btn {
+        display: inline-block;
+        color: var(--ink);
+        text-decoration: none;
+        border: 1px solid var(--line);
+        background: #0d1b26;
+        padding: 9px 12px;
+        border-radius: 8px;
+        font-weight: 700;
+        font-size: 12px;
+      }
+      .download-btn:hover {
+        border-color: var(--cyan);
+        color: var(--cyan);
+      }
     </style>
   </head>
   <body>
@@ -246,6 +267,10 @@
         </div>
         <div class="stats" id="summary"></div>
         <p id="status">Loading user stats...</p>
+        <div class="download-row">
+          <a id="csv-elo" class="download-btn" href="#" download>⬇ Download Elo history (CSV)</a>
+          <a id="csv-subs" class="download-btn" href="#" download>⬇ Download hourly subscribers (CSV)</a>
+        </div>
       </section>
 
       <section class="panel">
@@ -458,6 +483,10 @@
           const query = params.get("channelId")
             ? `channelId=${encodeURIComponent(params.get("channelId"))}`
             : `userId=${encodeURIComponent(id)}`;
+          // Point the CSV download links at the CSV endpoint.
+          const csvUrl = window.FYSC_API_URL("/api/elo/user/csv?" + query);
+          document.getElementById("csv-elo").href = csvUrl;
+          document.getElementById("csv-subs").href = csvUrl;
           const response = await window.FYSC_FETCH("/api/elo/user?" + query, {
             cache: "no-store",
           });

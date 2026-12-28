@@ -207,6 +207,18 @@
         color: var(--muted);
         padding: 18px 0;
       }
+      .csv-btn {
+        display: inline-block;
+        color: var(--ink);
+        text-decoration: none;
+        border: 1px solid var(--line);
+        background: #0d1b26;
+        padding: 9px 12px;
+        border-radius: 8px;
+        font-weight: 700;
+        font-size: 12px;
+      }
+      .csv-btn:hover { border-color: var(--cyan); color: var(--cyan); }
     </style>
     <link rel="stylesheet" href="/stats/nav.css" />
   </head>
@@ -230,6 +242,9 @@
           conserved (no pool drift).
         </p>
         <div class="stats" id="summary"></div>
+        <div style="margin-top:14px">
+          <a id="csv-all" class="csv-btn" href="/api/elo/csv" download>⬇ Download all users' Elo + subscribers history (CSV)</a>
+        </div>
         <table>
           <thead>
             <tr>
@@ -251,6 +266,12 @@
       const statusEl = document.getElementById("status");
       const summaryEl = document.getElementById("summary");
       const bodyEl = document.getElementById("body");
+
+      // Point the all-users CSV download at the API Worker.
+      const csvLink = document.getElementById("csv-all");
+      if (csvLink && window.FYSC_API_URL) {
+        csvLink.href = window.FYSC_API_URL("/api/elo/csv");
+      }
 
       function esc(v) {
         return String(v ?? "")
