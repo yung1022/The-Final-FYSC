@@ -491,18 +491,28 @@ test("CSV export returns a per-user hourly elo + subscriber history with header 
     await eloHandler.snapshotFromLeaderboard(env, new Date("2026-01-01T14:00:00.000Z"));
 
     const res = await callHandler(
-      { method: "GET", url: "/api/elo/user/csv?channelId=UC_A" },
+      { method: "GET", url: "/api/elo/user/elo.csv?channelId=UC_A" },
       env,
     );
     assert.equal(res.statusCode, 200);
     assert.match(res.headers["content-type"], /text\/csv/);
-    const csv = res.body;
-    const lines = csv.trim().split("\n");
-    assert.equal(lines[0], "hour,subscribers,elo,elo_delta,elo_rank,subscribers_rank");
-    // One row per hourly snapshot (2 snapshots).
+    const lines = String(res.body).trim().split("\n");
+    // Matrix layout: date column + one column named after the channel.
+    assert.equal(lines[0], "date,Alpha");
     assert.equal(lines.length, 3);
-    assert.ok(lines[1].startsWith("2026-01-01T13:00:00.000Z,1000,"));
-    assert.ok(lines[2].startsWith("2026-01-01T14:00:00.000Z,1500,"));
+    assert.ok(lines[1].startsWith("2026-01-01T13:00:00.000Z,"));
+    assert.ok(lines[2].startsWith("2026-01-01T14:00:00.000Z,"));
+
+    // Separate subscriber-history CSV for the same channel.
+    const subsRes = await callHandler(
+      { method: "GET", url: "/api/elo/user/subs.csv?channelId=UC_A" },
+      env,
+    );
+    assert.equal(subsRes.statusCode, 200);
+    const subsLines = String(subsRes.body).trim().split("\n");
+    assert.equal(subsLines[0], "date,Alpha");
+    assert.equal(subsLines[1], "2026-01-01T13:00:00.000Z,1000");
+    assert.equal(subsLines[2], "2026-01-01T14:00:00.000Z,1500");
   } finally {
     global.fetch = originalFetch;
     if (originalDbUrl === undefined) delete process.env.FIREBASE_DB_URL;
@@ -570,22 +580,42 @@ test("all-users CSV returns every channel's hourly elo + subscriber history", as
   const env = { DB: createFakeD1() };
   try {
     await eloHandler.snapshotFromLeaderboard(env, new Date("2026-01-01T13:00:00.000Z"));
+    // Second snapshot: Alpha grows to 1500.
+    global.fetch = async (input) => {
+      if (String(input).endsWith("/leaderboard.json")) {
+        return {
+          ok: true,
+          json: async () => ({
+            a: { userId: "a", ytid: "UC_A", name: "Alpha, Inc", subscribers: 1500 },
+            b: { userId: "b", ytid: "UC_B", name: "Beta", subscribers: 2000 },
+          }),
+        };
+      }
+      return { ok: false, status: 404 };
+    };
     await eloHandler.snapshotFromLeaderboard(env, new Date("2026-01-01T14:00:00.000Z"));
 
-    const res = await callHandler({ method: "GET", url: "/api/elo/csv" }, env);
+    // Elo CSV (all users): channel names across the top, dates down the left.
+    const res = await callHandler({ method: "GET", url: "/api/elo/elo.csv" }, env);
     assert.equal(res.statusCode, 200);
     assert.match(res.headers["content-type"], /text\/csv/);
     const lines = String(res.body).trim().split("\n");
-    assert.equal(
-      lines[0],
-      "hour,channel_id,name,subscribers,elo,elo_delta,elo_rank,subscribers_rank",
-    );
-    // 2 snapshots × 2 channels = 4 rows + header.
-    assert.equal(lines.length, 5);
-    assert.ok(lines.some((l) => l.includes("UC_A")));
-    assert.ok(lines.some((l) => l.includes("UC_B")));
-    // Name with a comma is quoted.
-    assert.ok(lines.some((l) => l.includes('"Alpha, Inc"')));
+    // Channel columns appear in the order they first appear (Elo-sorted first
+    // snapshot: Beta first, then "Alpha, Inc" quoted because of the comma).
+    assert.equal(lines[0], 'date,Beta,"Alpha, Inc"');
+    // 2 snapshots + header row.
+    assert.equal(lines.length, 3);
+    assert.ok(lines[1].startsWith("2026-01-01T13:00:00.000Z,"));
+    assert.ok(lines[2].startsWith("2026-01-01T14:00:00.000Z,"));
+
+    // Subscriber-history CSV (all users) is a separate file, same matrix layout.
+    const subsRes = await callHandler({ method: "GET", url: "/api/elo/subs.csv" }, env);
+    assert.equal(subsRes.statusCode, 200);
+    const subsLines = String(subsRes.body).trim().split("\n");
+    assert.equal(subsLines[0], 'date,Beta,"Alpha, Inc"');
+    // Beta is 2000 both hours; Alpha, Inc is 1000 then 1500.
+    assert.equal(subsLines[1], "2026-01-01T13:00:00.000Z,2000,1000");
+    assert.equal(subsLines[2], "2026-01-01T14:00:00.000Z,2000,1500");
   } finally {
     global.fetch = originalFetch;
     if (originalDbUrl === undefined) delete process.env.FIREBASE_DB_URL;

@@ -483,10 +483,13 @@
           const query = params.get("channelId")
             ? `channelId=${encodeURIComponent(params.get("channelId"))}`
             : `userId=${encodeURIComponent(id)}`;
-          // Point the CSV download links at the CSV endpoint.
-          const csvUrl = window.FYSC_API_URL("/api/elo/user/csv?" + query);
-          document.getElementById("csv-elo").href = csvUrl;
-          document.getElementById("csv-subs").href = csvUrl;
+          // Point the CSV download links at the separated CSV endpoints.
+          document.getElementById("csv-elo").href = window.FYSC_API_URL(
+            "/api/elo/user/elo.csv?" + query,
+          );
+          document.getElementById("csv-subs").href = window.FYSC_API_URL(
+            "/api/elo/user/subs.csv?" + query,
+          );
           const response = await window.FYSC_FETCH("/api/elo/user?" + query, {
             cache: "no-store",
           });

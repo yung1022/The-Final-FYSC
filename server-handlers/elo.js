@@ -49,6 +49,55 @@ function sendJson(res, status, payload) {
   res.end(JSON.stringify(payload));
 }
 
+/** CSV cell escaping (quote when needed, double inner quotes). */
+function csvCell(value) {
+  const text = value == null ? "" : String(value);
+  if (/[",\n\r]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
+  return text;
+}
+
+/**
+ * Build a matrix CSV: first row = `date` + every channel name (left→right),
+ * following rows = one per hour (down the left column) with the value in the
+ * matching channel column.
+ * `valueFor(snapshot, entry)` returns the cell value.
+ */
+function buildMatrixCsv(snapshots, valueFor) {
+  // Stable channel column order: the order they first appear.
+  const channels = [];
+  const seen = new Set();
+  for (const snap of snapshots) {
+    for (const e of snap.entries) {
+      if (seen.has(e.channelId)) continue;
+      seen.add(e.channelId);
+      channels.push({
+        channelId: e.channelId,
+        label: e.name || e.channelId,
+      });
+    }
+  }
+  const header = ["date", ...channels.map((c) => c.label)].map(csvCell);
+  const lines = [header.join(",")];
+  for (const snap of snapshots) {
+    const byChannel = new Map(snap.entries.map((e) => [e.channelId, e]));
+    const cells = [snap.snappedAt];
+    for (const c of channels) {
+      const entry = byChannel.get(c.channelId);
+      cells.push(entry ? valueFor(snap, entry) : "");
+    }
+    lines.push(cells.map(csvCell).join(","));
+  }
+  return lines.join("\n") + "\n";
+}
+
+function sendCsv(res, filename, csv) {
+  res.writeHead(200, {
+    "Content-Type": "text/csv; charset=utf-8",
+    "Content-Disposition": `attachment; filename="${filename}"`,
+  });
+  res.end(csv);
+}
+
 function hasToken(req, url) {
   const expected =
     process.env.DAILY_FYSC_STREAM_TOKEN ||
@@ -168,10 +217,47 @@ module.exports = async function handler(req, res) {
       return;
     }
 
-    // CSV export of a user's hourly history (for bar-chart tools).
-    // GET /api/elo/user/csv?channelId=… (or ?userId=…) -> text/csv
-    // Columns: hour,subscribers,elo,elo_delta,elo_rank,subscribers_rank
-    if (pathname === "/api/elo/user/csv") {
+    // CSV export (matrix layout: channel names across the top row, dates down
+    // the left column, values in the middle).
+    //
+    // All-users exports (split into two separate files):
+    //   GET /api/elo/elo.csv  -> Elo history per channel per hour
+    //   GET /api/elo/subs.csv -> hourly subscriber history per channel
+    //   (also accepted as /api/elo/csv?type=elo|subs for convenience)
+    const isEloCsv =
+      pathname === "/api/elo/elo.csv" ||
+      (pathname === "/api/elo/csv" && (url.searchParams.get("type") || "") !== "subs");
+    const isSubsCsv =
+      pathname === "/api/elo/subs.csv" ||
+      pathname === "/api/elo/subscribers.csv" ||
+      (pathname === "/api/elo/csv" && url.searchParams.get("type") === "subs");
+
+    if (isEloCsv || isSubsCsv) {
+      const data = await store.getEloData(req.env);
+      const snapshots = data.snapshots || [];
+      if (isSubsCsv) {
+        sendCsv(
+          res,
+          "fysc-subscribers-history.csv",
+          buildMatrixCsv(snapshots, (snap, e) => Math.round(e.subscribers)),
+        );
+      } else {
+        sendCsv(
+          res,
+          "fysc-elo-history.csv",
+          buildMatrixCsv(snapshots, (snap, e) => Math.round(e.elo * 10) / 10),
+        );
+      }
+      return;
+    }
+
+    // Per-user CSV exports (same matrix layout, one column for that channel).
+    if (
+      pathname === "/api/elo/user/elo.csv" ||
+      pathname === "/api/elo/user/subs.csv" ||
+      pathname === "/api/elo/user/subscribers.csv" ||
+      pathname === "/api/elo/user/csv"
+    ) {
       const queryId = (
         url.searchParams.get("channelId") ||
         url.searchParams.get("userId") ||
@@ -205,59 +291,27 @@ module.exports = async function handler(req, res) {
         sendJson(res, 404, { error: "Channel not found in Elo history" });
         return;
       }
-      const rows = ["hour,subscribers,elo,elo_delta,elo_rank,subscribers_rank"];
+      const label = user.name || user.channelId;
+      const type = (url.searchParams.get("type") || "").toLowerCase();
+      const wantSubs =
+        pathname.endsWith("/subs.csv") ||
+        pathname.endsWith("/subscribers.csv") ||
+        (pathname.endsWith("/user/csv") && type === "subs");
+      const header = ["date", label].map(csvCell).join(",");
+      const lines = [header];
       for (const p of user.history) {
-        rows.push(
-          [
-            p.at,
-            p.subscribers,
-            p.elo,
-            p.eloDelta,
-            p.rank,
-            p.subscribersRank ?? "",
-          ].join(","),
+        lines.push(
+          [p.at, wantSubs ? p.subscribers : p.elo].map(csvCell).join(","),
         );
       }
-      const csv = rows.join("\n") + "\n";
-      res.writeHead(200, {
-        "Content-Type": "text/csv; charset=utf-8",
-        "Content-Disposition": `attachment; filename="fysc-elo-${user.channelId}.csv"`,
-      });
-      res.end(csv);
-      return;
-    }
-
-    // CSV export of ALL users' hourly Elo + subscriber history (for bar charts).
-    // GET /api/elo/csv -> text/csv
-    // Columns: hour,channel_id,name,subscribers,elo,elo_delta,elo_rank,subscribers_rank
-    if (pathname === "/api/elo/csv") {
-      const data = await store.getEloData(req.env);
-      const lines = [
-        "hour,channel_id,name,subscribers,elo,elo_delta,elo_rank,subscribers_rank",
-      ];
-      for (const snap of data.snapshots || []) {
-        for (const e of snap.entries) {
-          const name = String(e.name ?? "").replace(/"/g, '""');
-          lines.push(
-            [
-              snap.snappedAt,
-              e.channelId,
-              `"${name}"`,
-              Math.round(e.subscribers),
-              Math.round(e.elo * 10) / 10,
-              Math.round(e.eloDelta * 10) / 10,
-              e.rank,
-              e.subscribersRank ?? "",
-            ].join(","),
-          );
-        }
-      }
       const csv = lines.join("\n") + "\n";
-      res.writeHead(200, {
-        "Content-Type": "text/csv; charset=utf-8",
-        "Content-Disposition": 'attachment; filename="fysc-elo-all-users.csv"',
-      });
-      res.end(csv);
+      sendCsv(
+        res,
+        wantSubs
+          ? `fysc-subscribers-${user.channelId}.csv`
+          : `fysc-elo-${user.channelId}.csv`,
+        csv,
+      );
       return;
     }
 

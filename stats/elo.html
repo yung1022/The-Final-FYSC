@@ -242,8 +242,9 @@
           conserved (no pool drift).
         </p>
         <div class="stats" id="summary"></div>
-        <div style="margin-top:14px">
-          <a id="csv-all" class="csv-btn" href="/api/elo/csv" download>⬇ Download all users' Elo + subscribers history (CSV)</a>
+        <div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap">
+          <a id="csv-elo" class="csv-btn" href="/api/elo/elo.csv" download>⬇ Elo history CSV (all users)</a>
+          <a id="csv-subs" class="csv-btn" href="/api/elo/subs.csv" download>⬇ Hourly subscriber history CSV (all users)</a>
         </div>
         <table>
           <thead>
@@ -267,10 +268,12 @@
       const summaryEl = document.getElementById("summary");
       const bodyEl = document.getElementById("body");
 
-      // Point the all-users CSV download at the API Worker.
-      const csvLink = document.getElementById("csv-all");
-      if (csvLink && window.FYSC_API_URL) {
-        csvLink.href = window.FYSC_API_URL("/api/elo/csv");
+      // Point the all-users CSV downloads at the API Worker.
+      const csvEloLink = document.getElementById("csv-elo");
+      const csvSubsLink = document.getElementById("csv-subs");
+      if (window.FYSC_API_URL) {
+        if (csvEloLink) csvEloLink.href = window.FYSC_API_URL("/api/elo/elo.csv");
+        if (csvSubsLink) csvSubsLink.href = window.FYSC_API_URL("/api/elo/subs.csv");
       }
 
       function esc(v) {
