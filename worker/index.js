@@ -44,6 +44,7 @@ const routes = new Map([
   ['/api/elo/daily-gain', api(elo)],
   ['/api/elo/snapshot', api(elo)],
   ['/api/elo/purge-first', api(elo)],
+  ['/api/elo/repair', api(elo)],
   ['/api/elo/user', api(elo)],
   ['/api/elo/user/csv', api(elo)],
   ['/api/elo/user/elo.csv', api(elo)],
@@ -209,7 +210,11 @@ export default {
     // Elo + hourly/daily sub gain pages have history to compute from.
     try {
       const snap = await elo.snapshotFromLeaderboard(env, new Date(controller.scheduledTime));
-      console.log(`Elo snapshot: ${snap.written} channels at ${snap.at}`);
+      console.log(
+        `Elo snapshot: ${snap.written} channels at ${snap.at}` +
+          (snap.repaired ? ` (repaired ${snap.repaired})` : "") +
+          (snap.backfilled ? ` (backfilled ${snap.backfilled})` : ""),
+      );
     } catch (error) {
       console.error('Elo hourly snapshot failed', error);
     }

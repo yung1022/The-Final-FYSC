@@ -95,43 +95,203 @@ function sanitizeString(value) {
 /**
  * Snapshot every channel's displayed subscriber count into sub_history.
  * `entries` is an array of { channelId, subscribers, name, image }.
- * Returns the number of rows written.
+ *
+ * The write for one hour bucket is a single atomic D1 batch (delete-then-insert
+ * for that bucket) so a crash/timeout can never leave a partial snapshot; and
+ * any previously glitched partial buckets + skipped hours are repaired by
+ * carrying the last known values forward.
+ *
+ * Returns { written, at, channels, repaired, backfilled }.
  */
 async function recordSnapshot(env, entries, date = new Date()) {
   const db = await withSchema(env);
   const bucket = hourBucket(date);
-  let written = 0;
+  const clean = [];
+  const seen = new Set();
   for (const entry of entries) {
     const channelId = sanitizeString(entry?.channelId);
-    if (!channelId) continue;
-    const subscribers = sanitizeNumber(entry?.subscribers ?? entry?.subscribersCount ?? 0, 0);
-    await db
-      .prepare(
-        `INSERT INTO sub_history (channel_id, snapped_at, subscribers, name, image)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(channel_id, snapped_at) DO UPDATE SET
-           subscribers = excluded.subscribers,
-           name = excluded.name,
-           image = excluded.image`,
-      )
-      .bind(
-        channelId,
-        bucket,
-        subscribers,
-        sanitizeString(entry?.name),
-        sanitizeString(entry?.image),
-      )
-      .run();
-    written += 1;
+    if (!channelId || seen.has(channelId)) continue;
+    seen.add(channelId);
+    clean.push({
+      channelId,
+      subscribers: sanitizeNumber(entry?.subscribers ?? entry?.subscribersCount ?? 0, 0),
+      name: sanitizeString(entry?.name),
+      image: sanitizeString(entry?.image),
+    });
   }
-  await db
-    .prepare(
-      `INSERT INTO sub_history_meta (key, value, updated_at) VALUES ('last_snapshot', ?, ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-    )
-    .bind(bucket, nowIso())
-    .run();
-  return written;
+  if (clean.length === 0) {
+    return { written: 0, at: bucket, channels: 0, repaired: 0, backfilled: 0 };
+  }
+
+  const before = await listHistory(env);
+  const { repaired, backfilled } = await repairHistory(env, db, before, bucket);
+
+  // Atomic replace of the current bucket: delete + all inserts in ONE batch.
+  const statements = [
+    db.prepare("DELETE FROM sub_history WHERE snapped_at = ?").bind(bucket),
+  ];
+  for (const entry of clean) {
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO sub_history (channel_id, snapped_at, subscribers, name, image)
+           VALUES (?, ?, ?, ?, ?)`,
+        )
+        .bind(entry.channelId, bucket, entry.subscribers, entry.name, entry.image),
+    );
+  }
+  statements.push(
+    db
+      .prepare(
+        `INSERT INTO sub_history_meta (key, value, updated_at) VALUES ('last_snapshot', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      )
+      .bind(bucket, nowIso()),
+  );
+  statements.push(
+    db
+      .prepare(
+        `INSERT INTO sub_history_meta (key, value, updated_at) VALUES ('channels_count', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      )
+      .bind(String(clean.length), nowIso()),
+  );
+
+  if (typeof db.batch === "function") {
+    await db.batch(statements);
+  } else {
+    for (const s of statements) await s.run();
+  }
+  return {
+    written: clean.length,
+    at: bucket,
+    channels: clean.length,
+    repaired,
+    backfilled,
+  };
+}
+
+/**
+ * Repair the stored history in place:
+ *  - Incomplete buckets (fewer channels than the full roster — caused by a
+ *    glitched partial write) get the missing channels filled from the nearest
+ *    earlier bucket that has them (carry-forward), so the hour is complete.
+ *  - Skipped hours between consecutive buckets are re-created by carrying the
+ *    last known value for every channel forward, so there are no gaps.
+ *
+ * Runs against the existing rows before the current bucket is written. Returns
+ * { repaired, backfilled } counts.
+ */
+async function repairHistory(env, db, rows, currentBucket) {
+  // Group into buckets and keep the latest identity per channel.
+  const byBucket = new Map();
+  const channelMeta = new Map(); // channelId -> { name, image }
+  for (const row of rows) {
+    if (!byBucket.has(row.snappedAt)) byBucket.set(row.snappedAt, new Map());
+    byBucket.get(row.snappedAt).set(row.channelId, row);
+    const meta = channelMeta.get(row.channelId) || { name: null, image: null };
+    channelMeta.set(row.channelId, {
+      name: row.name || meta.name || null,
+      image: row.image || meta.image || null,
+    });
+  }
+
+  const existingBuckets = [...byBucket.keys()].sort();
+  if (existingBuckets.length === 0) return { repaired: 0, backfilled: 0 };
+
+  const roster = [...channelMeta.keys()]; // full set of channels ever seen
+  const HOUR_MS = 60 * 60 * 1000;
+  const inserts = [];
+
+  // 1) Repair incomplete buckets (fill missing channels from earlier values).
+  let repaired = 0;
+  const carry = new Map(); // channelId -> latest row seen so far
+  for (const bucket of existingBuckets) {
+    const bucketRows = byBucket.get(bucket);
+    for (const channelId of roster) {
+      const row = bucketRows.get(channelId);
+      if (row) {
+        carry.set(channelId, row);
+      } else if (carry.has(channelId)) {
+        const prev = carry.get(channelId);
+        const meta = channelMeta.get(channelId) || {};
+        const filled = {
+          channelId,
+          snappedAt: bucket,
+          subscribers: sanitizeNumber(prev.subscribers, 0),
+          name: prev.name || meta.name || null,
+          image: prev.image || meta.image || null,
+        };
+        inserts.push(filled);
+        bucketRows.set(channelId, filled);
+        repaired += 1;
+      }
+    }
+  }
+
+  // 2) Backfill skipped hours between consecutive buckets (carry forward).
+  let backfilled = 0;
+  let prevBucket = existingBuckets[0];
+  const gapBuckets = [];
+  for (let i = 1; i <= existingBuckets.length; i += 1) {
+    const nextBucket =
+      i < existingBuckets.length ? existingBuckets[i] : currentBucket;
+    const prevMs = Date.parse(prevBucket);
+    const nextMs = Date.parse(nextBucket);
+    if (Number.isFinite(prevMs) && Number.isFinite(nextMs)) {
+      let cursor = prevMs + HOUR_MS;
+      while (cursor < nextMs) {
+        const iso = new Date(cursor).toISOString();
+        if (!byBucket.has(iso)) gapBuckets.push(iso);
+        cursor += HOUR_MS;
+      }
+    }
+    prevBucket = existingBuckets[i] ?? nextBucket;
+  }
+  // Fill each gap bucket from the latest values known before it.
+  for (const gap of gapBuckets) {
+    const state = new Map();
+    for (const bucket of existingBuckets) {
+      if (bucket >= gap) break;
+      for (const [cid, row] of byBucket.get(bucket).entries()) state.set(cid, row);
+    }
+    for (const channelId of roster) {
+      const prev = state.get(channelId);
+      if (!prev) continue;
+      const meta = channelMeta.get(channelId) || {};
+      const filled = {
+        channelId,
+        snappedAt: gap,
+        subscribers: sanitizeNumber(prev.subscribers, 0),
+        name: prev.name || meta.name || null,
+        image: prev.image || meta.image || null,
+      };
+      inserts.push(filled);
+      if (!byBucket.has(gap)) byBucket.set(gap, new Map());
+      byBucket.get(gap).set(channelId, filled);
+      backfilled += 1;
+    }
+    existingBuckets.push(gap);
+    existingBuckets.sort();
+  }
+
+  if (inserts.length > 0) {
+    const statements = inserts.map((r) =>
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO sub_history (channel_id, snapped_at, subscribers, name, image)
+           VALUES (?, ?, ?, ?, ?)`,
+        )
+        .bind(r.channelId, r.snappedAt, r.subscribers, r.name, r.image),
+    );
+    if (typeof db.batch === "function") {
+      await db.batch(statements);
+    } else {
+      for (const s of statements) await s.run();
+    }
+  }
+
+  return { repaired, backfilled };
 }
 
 /**
@@ -510,6 +670,15 @@ async function getUserEloData(env, channelId) {
   return summarizeChannel(snapshots, channelId);
 }
 
+/** Repair existing history in place (partial buckets + missing hours). */
+async function repairHistoryNow(env) {
+  const db = await withSchema(env);
+  const rows = await listHistory(env);
+  const buckets = [...new Set(rows.map((r) => r.snappedAt))].sort();
+  const last = buckets[buckets.length - 1] || hourBucket();
+  return repairHistory(env, db, rows, last);
+}
+
 module.exports = {
   BASE_ELO,
   K_FACTOR,
@@ -519,6 +688,8 @@ module.exports = {
   withSchema,
   hourBucket,
   recordSnapshot,
+  repairHistory,
+  repairHistoryNow,
   deleteFirstSnapshot,
   listHistory,
   groupHistory,

@@ -21,9 +21,14 @@ function createFakeD1() {
             /^CREATE INDEX IF NOT EXISTS/i.test(text)
           )
             return { success: true };
-          if (/^INSERT INTO sub_history \(/i.test(text)) {
+          if (/^INSERT (?:OR IGNORE )?INTO sub_history \(/i.test(text)) {
             const [channelId, snappedAt, subscribers, name, image] = bound;
-            rows.set(`${channelId}:${snappedAt}`, {
+            const key = `${channelId}:${snappedAt}`;
+            // INSERT OR IGNORE keeps an existing row.
+            if (/^INSERT OR IGNORE/i.test(text) && rows.has(key)) {
+              return { success: true };
+            }
+            rows.set(key, {
               channel_id: channelId,
               snapped_at: snappedAt,
               subscribers,
@@ -616,6 +621,95 @@ test("all-users CSV returns every channel's hourly elo + subscriber history", as
     // Beta is 2000 both hours; Alpha, Inc is 1000 then 1500.
     assert.equal(subsLines[1], "2026-01-01T13:00:00.000Z,2000,1000");
     assert.equal(subsLines[2], "2026-01-01T14:00:00.000Z,2000,1500");
+  } finally {
+    global.fetch = originalFetch;
+    if (originalDbUrl === undefined) delete process.env.FIREBASE_DB_URL;
+    else process.env.FIREBASE_DB_URL = originalDbUrl;
+  }
+});
+test("snapshot repairs a previously glitched partial bucket by carrying channels forward", async () => {
+  const originalFetch = global.fetch;
+  const originalDbUrl = process.env.FIREBASE_DB_URL;
+  process.env.FIREBASE_DB_URL = "https://elo-repair-test.example";
+  global.fetch = async (input) => {
+    if (String(input).endsWith("/leaderboard.json")) {
+      return {
+        ok: true,
+        json: async () => ({
+          a: { userId: "a", ytid: "UC_A", name: "Alpha", subscribers: 1000 },
+          b: { userId: "b", ytid: "UC_B", name: "Beta", subscribers: 2000 },
+          c: { userId: "c", ytid: "UC_C", name: "Gamma", subscribers: 3000 },
+        }),
+      };
+    }
+    return { ok: false, status: 404 };
+  };
+  const env = { DB: createFakeD1() };
+  try {
+    // Seed a full 13:00 bucket ...
+    await eloHandler.snapshotFromLeaderboard(env, new Date("2026-01-01T13:00:00.000Z"));
+    // ... then simulate a glitched 14:00 bucket with only ONE channel recorded.
+    env.DB._rows.set("UC_A:2026-01-01T14:00:00.000Z", {
+      channel_id: "UC_A",
+      snapped_at: "2026-01-01T14:00:00.000Z",
+      subscribers: 1500,
+      name: "Alpha",
+      image: null,
+    });
+    // Next snapshot at 15:00 should repair the partial 14:00 bucket.
+    await eloHandler.snapshotFromLeaderboard(env, new Date("2026-01-01T15:00:00.000Z"));
+
+    const at14 = [...env.DB._rows.values()].filter(
+      (r) => r.snapped_at === "2026-01-01T14:00:00.000Z",
+    );
+    // All 3 channels now present in the 14:00 bucket (2 were filled in).
+    assert.equal(at14.length, 3);
+    const missingBeta = at14.find((r) => r.channel_id === "UC_B");
+    assert.ok(missingBeta, "UC_B should be filled in the repaired bucket");
+    // Carried forward from 13:00 (2000).
+    assert.equal(missingBeta.subscribers, 2000);
+  } finally {
+    global.fetch = originalFetch;
+    if (originalDbUrl === undefined) delete process.env.FIREBASE_DB_URL;
+    else process.env.FIREBASE_DB_URL = originalDbUrl;
+  }
+});
+
+test("snapshot backfills skipped (missing) hours by carrying values forward", async () => {
+  const originalFetch = global.fetch;
+  const originalDbUrl = process.env.FIREBASE_DB_URL;
+  process.env.FIREBASE_DB_URL = "https://elo-backfill-test.example";
+  global.fetch = async (input) => {
+    if (String(input).endsWith("/leaderboard.json")) {
+      return {
+        ok: true,
+        json: async () => ({
+          a: { userId: "a", ytid: "UC_A", name: "Alpha", subscribers: 1000 },
+          b: { userId: "b", ytid: "UC_B", name: "Beta", subscribers: 2000 },
+        }),
+      };
+    }
+    return { ok: false, status: 404 };
+  };
+  const env = { DB: createFakeD1() };
+  try {
+    // Snapshot at 13:00, then at 16:00 (missing 14:00 and 15:00 — the cron was skipped).
+    await eloHandler.snapshotFromLeaderboard(env, new Date("2026-01-01T13:00:00.000Z"));
+    await eloHandler.snapshotFromLeaderboard(env, new Date("2026-01-01T16:00:00.000Z"));
+
+    const buckets = [...new Set([...env.DB._rows.values()].map((r) => r.snapped_at))].sort();
+    assert.deepEqual(buckets, [
+      "2026-01-01T13:00:00.000Z",
+      "2026-01-01T14:00:00.000Z",
+      "2026-01-01T15:00:00.000Z",
+      "2026-01-01T16:00:00.000Z",
+    ]);
+    for (const missing of ["2026-01-01T14:00:00.000Z", "2026-01-01T15:00:00.000Z"]) {
+      const rows = [...env.DB._rows.values()].filter((r) => r.snapped_at === missing);
+      assert.equal(rows.length, 2, `both channels backfilled at ${missing}`);
+      const a = rows.find((r) => r.channel_id === "UC_A");
+      assert.equal(a.subscribers, 1000); // carried forward
+    }
   } finally {
     global.fetch = originalFetch;
     if (originalDbUrl === undefined) delete process.env.FIREBASE_DB_URL;

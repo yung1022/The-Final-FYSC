@@ -40,8 +40,14 @@ async function snapshotFromLeaderboard(env, date = new Date()) {
         null,
     }))
     .filter((entry) => entry.channelId);
-  const written = await store.recordSnapshot(env, mapped, date);
-  return { written, at: store.hourBucket(date), channels: mapped.length };
+  const result = await store.recordSnapshot(env, mapped, date);
+  return {
+    written: result.written,
+    at: result.at || store.hourBucket(date),
+    channels: mapped.length,
+    repaired: result.repaired || 0,
+    backfilled: result.backfilled || 0,
+  };
 }
 
 function sendJson(res, status, payload) {
@@ -169,6 +175,23 @@ module.exports = async function handler(req, res) {
       }
       const bucket = await store.deleteFirstSnapshot(req.env);
       sendJson(res, 200, { deletedFirstSnapshot: bucket });
+      return;
+    }
+
+    // Repair the stored history: fill partial (glitched) buckets and missing
+    // hours by carrying forward the last known subscriber values.
+    if (pathname === "/api/elo/repair") {
+      if (req.method !== "POST" && req.method !== "GET") {
+        sendJson(res, 405, { error: "Method not allowed" });
+        return;
+      }
+      const authorized = hasToken(req, url) || isAdmin(req);
+      if (!authorized) {
+        sendJson(res, 403, { error: "Repair token or admin access required" });
+        return;
+      }
+      const result = await store.repairHistoryNow(req.env);
+      sendJson(res, 200, result);
       return;
     }
 
