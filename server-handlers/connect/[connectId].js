@@ -1,6 +1,7 @@
 const { normalizeConnectId } = require('../lib/discord-auth');
 const { ensureDefaultMembership } = require('../../lib/nationality-store');
 const { fetchYouTubeChannelProfileWithSource } = require('../../lib/youtube-channel');
+const eloStore = require('../lib/elo-store');
 
 function firebaseUrl(path = '') {
   const FIREBASE_URL = process.env.FIREBASE_DB_URL?.replace(/\/$/, '');
@@ -215,7 +216,8 @@ module.exports = async function handler(req, res) {
 
         // If the channel previously connected YouTube-only (entry keyed by the
         // channel ID), migrate it to this Discord identity so no history is lost.
-        const migrated = legacyEntry && legacyEntry.youtubeChannelId === channel && !legacyEntry.discordUserId;
+        const migrated = legacyEntry && !legacyEntry.discordUserId &&
+          (legacyEntry.youtubeChannelId === channel || legacyEntry.ytid === channel);
         if (migrated) {
           await writeFirebaseRecord(userPath, {
             ...legacyEntry,
@@ -251,6 +253,15 @@ module.exports = async function handler(req, res) {
             youtubeImage: profile.image || userRecord?.youtubeImage || null,
             youtubeChannelId: channel,
           });
+        }
+        // Merge any Elo/subscriber history recorded under the old identity keys
+        // (the Discord userId, or the yt-only channel-as-userId) into the
+        // canonical channel key so the history is never split or lost.
+        try {
+          await eloStore.relocateChannelHistory(req.env, userId, channel);
+          await eloStore.relocateChannelHistory(req.env, legacyEntry?.userId, channel);
+        } catch (_) {
+          // Best-effort: never block the connect if the Elo DB is unavailable.
         }
         await ensureDefaultMembership(userId);
         await deleteFirebaseRecord(firebasePath);
@@ -427,7 +438,8 @@ module.exports = async function handler(req, res) {
         updatedAt: new Date().toISOString(),
       };
       // Migrate a YouTube-only entry to the Discord identity when one exists.
-      const migrated = legacyEntry && legacyEntry.youtubeChannelId === channel && !legacyEntry.discordUserId;
+      const migrated = legacyEntry && !legacyEntry.discordUserId &&
+        (legacyEntry.youtubeChannelId === channel || legacyEntry.ytid === channel);
       if (migrated) {
         await writeFirebaseRecord(userPath, {
           ...legacyEntry,
@@ -458,6 +470,14 @@ module.exports = async function handler(req, res) {
           youtubeImage: profile.image || userRecord?.youtubeImage || null,
           youtubeChannelId: channel,
         });
+      }
+      // Merge any Elo/subscriber history recorded under the old identity keys into
+      // the canonical channel key so the history is never split or lost.
+      try {
+        await eloStore.relocateChannelHistory(req.env, userId, channel);
+        await eloStore.relocateChannelHistory(req.env, legacyEntry?.userId, channel);
+      } catch (_) {
+        // Best-effort: never block the connect if the Elo DB is unavailable.
       }
       await ensureDefaultMembership(userId);
       await deleteFirebaseRecord(firebasePath);

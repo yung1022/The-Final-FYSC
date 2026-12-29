@@ -161,3 +161,59 @@ test("youtube-only connect still works when not in the database yet", async () =
     global.fetch = originalFetch;
   }
 });
+test("migrating a YouTube-only channel to Discord keeps its history under the channel key", async () => {
+  const eloStore = require("../../server-handlers/lib/elo-store.js");
+  const rows = new Map();
+  const db = {
+    prepare(sql) {
+      let bound = [];
+      const text = String(sql).replace(/\s+/g, " ").trim();
+      return {
+        bind(...params) { bound = params; return this; },
+        async run() {
+          if (/^CREATE TABLE IF NOT EXISTS/i.test(text) || /^CREATE INDEX IF NOT EXISTS/i.test(text)) return { success: true };
+          if (/^INSERT OR IGNORE INTO sub_history/i.test(text)) {
+            const key = `${bound[0]}:${bound[1]}`;
+            if (!rows.has(key)) rows.set(key, { channel_id: bound[0], snapped_at: bound[1], subscribers: bound[2], name: bound[3], image: bound[4] });
+            return { success: true };
+          }
+          if (/^INSERT INTO sub_history/i.test(text)) {
+            const key = `${bound[0]}:${bound[1]}`;
+            rows.set(key, { channel_id: bound[0], snapped_at: bound[1], subscribers: bound[2], name: bound[3], image: bound[4] });
+            return { success: true };
+          }
+          if (/^DELETE FROM sub_history WHERE channel_id = \?/i.test(text)) {
+            for (const [k, r] of [...rows.entries()]) if (r.channel_id === bound[0]) rows.delete(k);
+            return { success: true };
+          }
+          throw new Error(`Unsupported run SQL: ${text}`);
+        },
+        async all() {
+          if (/^SELECT channel_id, snapped_at, subscribers, name, image FROM sub_history ORDER BY/i.test(text)) {
+            return { results: [...rows.values()].sort((a, b) => a.snapped_at.localeCompare(b.snapped_at)) };
+          }
+          throw new Error(`Unsupported all SQL: ${text}`);
+        },
+        async first() { return null; },
+      };
+    },
+    async batch(statements) { for (const s of statements) await s.run(); },
+  };
+  const env = { DB: db };
+
+  // Elo history was recorded under the old identity (Discord userId) for this channel.
+  rows.set("discord-user:2026-01-01T13:00:00.000Z", {
+    channel_id: "discord-user",
+    snapped_at: "2026-01-01T13:00:00.000Z",
+    subscribers: 5000,
+    name: "Old",
+    image: null,
+  });
+
+  const moved = await eloStore.relocateChannelHistory(env, "discord-user", "UC_OLD");
+  assert.equal(moved, 1);
+  const after = [...rows.values()];
+  assert.equal(after.length, 1);
+  assert.equal(after[0].channel_id, "UC_OLD");
+  assert.equal(after[0].subscribers, 5000);
+});

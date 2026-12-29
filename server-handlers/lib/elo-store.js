@@ -670,6 +670,38 @@ async function getUserEloData(env, channelId) {
   return summarizeChannel(snapshots, channelId);
 }
 
+/**
+ * Merge `sub_history` rows recorded under one channel key into another.
+ * Used when a YouTube-only channel (keyed by its channel id as the userId)
+ * connects to Discord: any Elo/subscriber history that ended up under the old
+ * key is moved to the canonical channel key so nothing is lost.
+ * Rows that already exist at the destination are kept (INSERT OR IGNORE).
+ * Returns the number of rows relocated.
+ */
+async function relocateChannelHistory(env, fromId, toId) {
+  const from = sanitizeString(fromId);
+  const to = sanitizeString(toId);
+  if (!from || !to || from === to) return 0;
+  const db = await withSchema(env);
+  const rows = (await listHistory(env)).filter((r) => r.channelId === from);
+  if (rows.length === 0) return 0;
+  const statements = rows.map((r) =>
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO sub_history (channel_id, snapped_at, subscribers, name, image)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .bind(to, r.snappedAt, r.subscribers, r.name, r.image),
+  );
+  statements.push(db.prepare("DELETE FROM sub_history WHERE channel_id = ?").bind(from));
+  if (typeof db.batch === "function") {
+    await db.batch(statements);
+  } else {
+    for (const s of statements) await s.run();
+  }
+  return rows.length;
+}
+
 /** Repair existing history in place (partial buckets + missing hours). */
 async function repairHistoryNow(env) {
   const db = await withSchema(env);
@@ -690,6 +722,7 @@ module.exports = {
   recordSnapshot,
   repairHistory,
   repairHistoryNow,
+  relocateChannelHistory,
   deleteFirstSnapshot,
   listHistory,
   groupHistory,
