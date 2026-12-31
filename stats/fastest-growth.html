@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Fastest Growth</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --ink: #f4f9fc;
+        --muted: #9ab1c6;
+        --bg: #08131d;
+        --line: #1d3447;
+        --cyan: #65dbff;
+        --green: #79e7ad;
+        --red: #ff8989;
+        --gold: #ffd479;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: linear-gradient(135deg, #07111a, #101f2c 58%, #07111a);
+        color: var(--ink);
+        font-family: "Manrope", sans-serif;
+      }
+      main {
+        width: min(1040px, calc(100% - 32px));
+        margin: 0 auto;
+        padding: 24px 0 64px;
+      }
+      nav {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-bottom: 16px;
+        flex-wrap: wrap;
+      }
+      nav a {
+        color: var(--ink);
+        text-decoration: none;
+        border: 1px solid var(--line);
+        background: #0d1b26;
+        padding: 9px 12px;
+        border-radius: 6px;
+        font-weight: 700;
+        font-size: 13px;
+      }
+      nav a.is-current {
+        border-color: var(--cyan);
+        color: var(--cyan);
+      }
+      .panel {
+        border: 1px solid var(--line);
+        background: rgba(13, 29, 42, 0.92);
+        padding: clamp(20px, 4vw, 36px);
+        box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
+      }
+      h1 {
+        margin: 0 0 6px;
+        font-size: clamp(24px, 4vw, 40px);
+        font-weight: 800;
+      }
+      .muted {
+        color: var(--muted);
+        font-size: 13px;
+        line-height: 1.55;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 14px;
+        font-size: 13px;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 10px 8px;
+        border-bottom: 1px solid var(--line);
+      }
+      th {
+        color: var(--muted);
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+      }
+      td.num,
+      th.num {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      .rank {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 26px;
+        height: 26px;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.06);
+        font-weight: 800;
+      }
+      .rank.top {
+        background: var(--gold);
+        color: #1b1300;
+      }
+      .who {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .avatar {
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        object-fit: cover;
+        border: 1px solid var(--line);
+        background: #142738;
+      }
+      .name {
+        font-weight: 800;
+      }
+      .gain {
+        font-weight: 800;
+      }
+      .gain.up {
+        color: var(--green);
+      }
+      .gain.down {
+        color: var(--red);
+      }
+      #status {
+        color: var(--muted);
+        margin: 12px 0 0;
+        min-height: 20px;
+      }
+      #status.error {
+        color: var(--red);
+      }
+      .empty {
+        color: var(--muted);
+        padding: 18px 0;
+      }
+    </style>
+    <link rel="stylesheet" href="/stats/nav.css" />
+  </head>
+  <body>
+    <main>
+      <nav>
+        <a href="/stats">Stats</a>
+        <a href="/stats/global.html">Global</a>
+        <a href="/stats/users.html">Users</a>
+        <a href="/stats/elo.html">Elo</a>
+        <a href="/stats/hourly-gain.html">Hourly gain</a>
+        <a class="is-current" href="/stats/fastest-growth.html">Fastest growth</a>
+        <a href="/stats/daily-gain.html">Daily gain</a>
+        <a href="/stats/weather.html">Weather</a>
+      </nav>
+
+      <section class="panel">
+        <h1>Fastest Growth</h1>
+        <p class="muted">
+          Ranked by growth still to come: (growth − decayed part) plus the
+          YouTube side (ytgrowth − decayed part). The bigger the remaining
+          growth, the faster the counter is climbing right now.
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Channel</th>
+              <th class="num">Remaining growth</th>
+              <th class="num">YouTube remaining</th>
+              <th class="num">Total</th>
+              <th class="num">~Subs / hour</th>
+              <th class="num">Subscribers</th>
+            </tr>
+          </thead>
+          <tbody id="body"></tbody>
+        </table>
+        <p id="status">Loading fastest growth...</p>
+      </section>
+    </main>
+
+    <script src="/api-config.js"></script>
+    <script>
+      const statusEl = document.getElementById("status");
+      const bodyEl = document.getElementById("body");
+      const DECAY_BASE = 0.9999;
+      const TIME_SCALE = 0.2;
+      // d/dt of growth * (1 - base^(scale*t)) is proportional to the growth
+      // still remaining, so remaining growth ranks current climb speed.
+      const RATE_PER_HOUR = -Math.log(DECAY_BASE) * TIME_SCALE * 3600;
+
+      function esc(v) {
+        return String(v ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+      function fmt(n) {
+        const x = Number(n);
+        return Number.isFinite(x) ? Math.round(x).toLocaleString() : "0";
+      }
+      function finite(v) {
+        const x = Number(v);
+        return Number.isFinite(x) ? x : 0;
+      }
+      // Growth minus the part that has already decayed into the counter.
+      function remaining(growth, offlineAt, now) {
+        const g = finite(growth);
+        const at = finite(offlineAt);
+        if (!g || at <= 0) return 0;
+        const accrued = g * (1 - DECAY_BASE ** (TIME_SCALE * Math.max(0, now - at)));
+        return Math.max(0, g - accrued);
+      }
+      function displayed(entry, now) {
+        const accrued = (growth, at) => finite(at) > 0
+          ? finite(growth) * (1 - DECAY_BASE ** (TIME_SCALE * Math.max(0, now - finite(at))))
+          : 0;
+        return finite(entry.subscribers) + finite(entry.tempsub)
+          + accrued(entry.growth, entry.offlineduration)
+          + accrued(entry.ytgrowth, entry.ytofflineduration);
+      }
+
+      async function load() {
+        try {
+          const response = await window.FYSC_FETCH("/api/leaderboard", {
+            cache: "no-store",
+          });
+          if (!response.ok)
+            throw new Error(`Leaderboard API returned HTTP ${response.status}`);
+          const data = await response.json();
+          const entries = Array.isArray(data) ? data : data.entries || data.leaderboard || [];
+          const now = Math.floor(Date.now() / 1000);
+          const ranked = entries
+            .map((entry) => {
+              const discord = remaining(entry.growth, entry.offlineduration, now);
+              const youtube = remaining(entry.ytgrowth, entry.ytofflineduration, now);
+              return { entry, discord, youtube, total: discord + youtube };
+            })
+            .sort((a, b) => b.total - a.total);
+
+          if (!ranked.length) {
+            bodyEl.innerHTML =
+              '<tr><td colspan="7" class="empty">No leaderboard entries yet.</td></tr>';
+          } else {
+            bodyEl.innerHTML = ranked
+              .map(({ entry, discord, youtube, total }, index) => {
+                const avatar = entry.image
+                  ? `<img class="avatar" src="${esc(entry.image)}" alt="" referrerpolicy="no-referrer" />`
+                  : '<span class="avatar"></span>';
+                const channelId = entry.ytid || entry.youtubeChannelId || "";
+                const name = esc(entry.name || entry.youtubeName || "Unknown");
+                const who = channelId
+                  ? `<a href="/stats/user.html?channelId=${encodeURIComponent(channelId)}" style="text-decoration:none;color:inherit"><div class="who">${avatar}<span class="name">${name}</span></div></a>`
+                  : `<div class="who">${avatar}<span class="name">${name}</span></div>`;
+                return `
+                <tr>
+                  <td><span class="rank ${index < 3 ? "top" : ""}">${index + 1}</span></td>
+                  <td>${who}</td>
+                  <td class="num">${fmt(discord)}</td>
+                  <td class="num">${fmt(youtube)}</td>
+                  <td class="num"><span class="gain up">+${fmt(total)}</span></td>
+                  <td class="num">+${fmt(total * RATE_PER_HOUR)}</td>
+                  <td class="num">${fmt(displayed(entry, now))}</td>
+                </tr>`;
+              })
+              .join("");
+          }
+
+          statusEl.className = "";
+          statusEl.textContent = `Updated ${new Date().toLocaleTimeString()} · refreshes every minute`;
+        } catch (error) {
+          statusEl.className = "error";
+          statusEl.textContent = error.message || "Failed to load fastest growth";
+        }
+      }
+
+      load();
+      setInterval(load, 60000);
+    </script>
+      <script src="/stats/nav.js"></script>
+  </body>
+</html>
