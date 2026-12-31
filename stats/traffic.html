@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Traffic Status</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --ink: #f4f9fc;
+        --muted: #9ab1c6;
+        --bg: #08131d;
+        --line: #1d3447;
+        --cyan: #65dbff;
+        --green: #79e7ad;
+        --red: #ff8989;
+        --gold: #ffd479;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: linear-gradient(135deg, #07111a, #101f2c 58%, #07111a);
+        color: var(--ink);
+        font-family: "Manrope", sans-serif;
+      }
+      main {
+        width: min(1040px, calc(100% - 32px));
+        margin: 0 auto;
+        padding: 24px 0 64px;
+      }
+      nav {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-bottom: 16px;
+        flex-wrap: wrap;
+      }
+      nav a {
+        color: var(--ink);
+        text-decoration: none;
+        border: 1px solid var(--line);
+        background: #0d1b26;
+        padding: 9px 12px;
+        border-radius: 6px;
+        font-weight: 700;
+        font-size: 13px;
+      }
+      nav a.is-current {
+        border-color: var(--cyan);
+        color: var(--cyan);
+      }
+      .panel {
+        border: 1px solid var(--line);
+        background: rgba(13, 29, 42, 0.92);
+        padding: clamp(20px, 4vw, 36px);
+        box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
+      }
+      h1 {
+        margin: 0 0 6px;
+        font-size: clamp(24px, 4vw, 40px);
+        font-weight: 800;
+      }
+      .muted {
+        color: var(--muted);
+        font-size: 13px;
+        line-height: 1.55;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 14px;
+        font-size: 13px;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 10px 8px;
+        border-bottom: 1px solid var(--line);
+      }
+      th {
+        color: var(--muted);
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+      }
+      td.num,
+      th.num {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      .rank {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 26px;
+        height: 26px;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.06);
+        font-weight: 800;
+      }
+      .rank.top {
+        background: var(--gold);
+        color: #1b1300;
+      }
+      .who {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .avatar {
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        object-fit: cover;
+        border: 1px solid var(--line);
+        background: #142738;
+      }
+      .name {
+        font-weight: 800;
+      }
+      .gain {
+        font-weight: 800;
+      }
+      .gain.up {
+        color: var(--green);
+      }
+      .gain.down {
+        color: var(--red);
+      }
+      #status {
+        color: var(--muted);
+        margin: 12px 0 0;
+        min-height: 20px;
+      }
+      #status.error {
+        color: var(--red);
+      }
+      .empty {
+        color: var(--muted);
+        padding: 18px 0;
+      }
+    </style>
+    <link rel="stylesheet" href="/stats/nav.css" />
+  </head>
+  <body>
+    <main>
+      <nav>
+        <a href="/stats">Stats</a>
+        <a href="/stats/global.html">Global</a>
+        <a href="/stats/users.html">Users</a>
+        <a href="/stats/elo.html">Elo</a>
+        <a href="/stats/hourly-gain.html">Hourly gain</a>
+        <a href="/stats/fastest-growth.html">Fastest growth</a>
+        <a class="is-current" href="/stats/traffic.html">Traffic</a>
+        <a href="/stats/daily-gain.html">Daily gain</a>
+        <a href="/stats/weather.html">Weather</a>
+      </nav>
+
+      <section class="panel">
+        <h1>Traffic Status</h1>
+        <p class="muted">
+          API requests counted by the Worker (batched, so approximate).
+          Quota is the Workers free plan: 100,000 requests/day (UTC).
+        </p>
+        <div id="cards" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:18px 0"></div>
+        <div style="height:14px;background:#0d1b26;border:1px solid var(--line);border-radius:7px;overflow:hidden">
+          <div id="quota-bar" style="height:100%;width:0%;background:var(--cyan);transition:width .5s"></div>
+        </div>
+        <p class="muted" id="quota-text"></p>
+        <h2 style="font-size:16px;margin:24px 0 4px">Requests per hour (last 24h)</h2>
+        <div id="chart" style="display:flex;align-items:flex-end;gap:3px;height:120px;margin-top:10px"></div>
+        <h2 style="font-size:16px;margin:24px 0 4px">Top endpoints (last 24h)</h2>
+        <table>
+          <thead><tr><th>Endpoint</th><th class="num">Requests</th><th class="num">Share</th></tr></thead>
+          <tbody id="body"></tbody>
+        </table>
+        <p id="status">Loading traffic...</p>
+      </section>
+    </main>
+
+    <script src="/api-config.js"></script>
+    <script>
+      const statusEl = document.getElementById("status");
+      const bodyEl = document.getElementById("body");
+      function esc(v) {
+        return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      }
+      function fmt(n) {
+        const x = Number(n);
+        return Number.isFinite(x) ? Math.round(x).toLocaleString() : "0";
+      }
+      function card(label, value, sub) {
+        return `<div style="border:1px solid var(--line);background:#0d1b26;padding:14px;border-radius:8px">
+          <div class="muted">${label}</div>
+          <div style="font-size:26px;font-weight:800">${value}</div>
+          <div class="muted">${sub}</div></div>`;
+      }
+      async function load() {
+        try {
+          const response = await window.FYSC_FETCH("/api/traffic", { cache: "no-store" });
+          if (!response.ok) throw new Error(`Traffic API returned HTTP ${response.status}`);
+          const d = await response.json();
+          document.getElementById("cards").innerHTML =
+            card("Today (UTC)", fmt(d.today), `${d.todayPercent}% of ${fmt(d.quota)} quota`) +
+            card("Current rate", fmt(d.ratePerHour) + "/hour", `${fmt(d.lastHour)} in the last hour`) +
+            card("Projected today", fmt(d.projectedDay), `${d.projectedPercent}% of quota at this rate`) +
+            card("Last 24 hours", fmt(d.last24h), "all API endpoints");
+          const pct = Math.min(100, d.todayPercent);
+          const bar = document.getElementById("quota-bar");
+          bar.style.width = pct + "%";
+          bar.style.background = d.projectedPercent >= 100 ? "var(--red)"
+            : d.projectedPercent >= 70 ? "var(--gold)" : "var(--cyan)";
+          document.getElementById("quota-text").textContent =
+            `At the current rate the day would reach ${fmt(d.projectedDay)} requests — ${d.projectedPercent}% of the 100k quota.`;
+          const hourly = d.hourly || [];
+          const max = Math.max(1, ...hourly.map((h) => h.requests));
+          document.getElementById("chart").innerHTML = hourly.map((h) =>
+            `<div title="${esc(new Date(h.hour).toLocaleString())}: ${fmt(h.requests)}"
+               style="flex:1;background:var(--cyan);opacity:.75;border-radius:3px 3px 0 0;height:${Math.max(2, (h.requests / max) * 100)}%"></div>`
+          ).join("") || '<p class="muted">No traffic recorded yet — counting starts when this is deployed.</p>';
+          const total = Math.max(1, d.last24h);
+          bodyEl.innerHTML = (d.topPaths || []).map((p) => `
+            <tr><td>${esc(p.path)}</td><td class="num">${fmt(p.requests)}</td>
+            <td class="num">${Math.round((p.requests / total) * 1000) / 10}%</td></tr>`).join("")
+            || '<tr><td colspan="3" class="empty">No requests recorded yet.</td></tr>';
+          statusEl.className = "";
+          statusEl.textContent = `Updated ${new Date().toLocaleTimeString()} · refreshes every minute`;
+        } catch (error) {
+          statusEl.className = "error";
+          statusEl.textContent = error.message || "Failed to load traffic";
+        }
+      }
+      load();
+      setInterval(load, 60000);
+    </script>
+      <script src="/stats/nav.js"></script>
+  </body>
+</html>
