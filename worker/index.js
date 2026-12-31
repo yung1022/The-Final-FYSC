@@ -261,6 +261,12 @@ export default {
       });
     }
 
+    // Preflight must succeed for every API path (incl. /api/traffic, which
+    // has no handler route) or browsers block the real request on CORS.
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: corsHeaders(request, env) });
+    }
+
     if (path === '/api/traffic' && request.method === 'GET') {
       // Traffic data (incl. endpoint breakdown) is admin-only.
       if (!(await trafficAdminSession(request, env))) {
