@@ -182,10 +182,12 @@ async function trafficAdminSession(request, env) { // returns {session} or {reas
   const cookie = /(?:^|;\s*)discord_session=([^;]+)/.exec(request.headers.get('Cookie') || '');
   const token = bearer?.[1] || (cookie ? decodeURIComponent(cookie[1]) : null);
   if (!token) return { reason: 'no_token' };
-  if (!env.DISCORD_SESSION_SECRET) return { reason: 'no_session_secret' };
+  // Match discord-auth.js: sessions are signed with this fallback when the
+  // DISCORD_SESSION_SECRET binding is not set on the Worker.
+  const sessionSecret = env.DISCORD_SESSION_SECRET || 'dev-discord-session-secret';
   const [payload, signature] = token.split('.');
   if (!payload || !signature) return { reason: 'bad_token' };
-  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(env.DISCORD_SESSION_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(sessionSecret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const bytes = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload)));
   const expected = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
   if (signature.length !== expected.length) return { reason: 'bad_signature' };
