@@ -117,14 +117,130 @@ function corsHeaders(request, env) {
   return headers;
 }
 
+
+// --- API traffic counting -------------------------------------------------
+// Requests are counted in memory per isolate and flushed to D1 in batches
+// (every 50 requests or 30s), so counting itself costs almost no D1 writes.
+// Counts are therefore approximate: an isolate that dies before flushing
+// loses at most its unflushed batch.
+const trafficPending = new Map(); // "minute|path" -> count
+let trafficPendingTotal = 0;
+let trafficLastFlush = Date.now();
+let trafficTableReady = false;
+
+function countTraffic(path) {
+  const minute = new Date().toISOString().slice(0, 16) + ':00.000Z';
+  const key = minute + '|' + path;
+  trafficPending.set(key, (trafficPending.get(key) || 0) + 1);
+  trafficPendingTotal += 1;
+}
+
+async function flushTraffic(env) {
+  if (!env.DB || trafficPendingTotal === 0) return;
+  const batch = [...trafficPending.entries()];
+  trafficPending.clear();
+  trafficPendingTotal = 0;
+  trafficLastFlush = Date.now();
+  try {
+    if (!trafficTableReady) {
+      await env.DB.prepare(
+        `CREATE TABLE IF NOT EXISTS api_traffic (
+           minute TEXT NOT NULL, path TEXT NOT NULL, requests INTEGER NOT NULL DEFAULT 0,
+           PRIMARY KEY (minute, path))`,
+      ).run();
+      trafficTableReady = true;
+    }
+    const statements = batch.map(([key, count]) => {
+      const sep = key.indexOf('|');
+      return env.DB.prepare(
+        `INSERT INTO api_traffic (minute, path, requests) VALUES (?, ?, ?)
+         ON CONFLICT(minute, path) DO UPDATE SET requests = requests + excluded.requests`,
+      ).bind(key.slice(0, sep), key.slice(sep + 1), count);
+    });
+    // Keep 8 days of minute buckets.
+    statements.push(env.DB.prepare(
+      "DELETE FROM api_traffic WHERE minute < datetime('now', '-8 days')",
+    ));
+    await env.DB.batch(statements);
+  } catch (error) {
+    console.error('Traffic flush failed', error);
+  }
+}
+
+async function trafficReport(env) {
+  const quota = 100000; // Workers free plan requests/day
+  const now = new Date();
+  const dayStart = now.toISOString().slice(0, 10) + 'T00:00:00.000Z';
+  const hourAgo = new Date(now.getTime() - 3600_000).toISOString();
+  const dayAgo = new Date(now.getTime() - 86400_000).toISOString();
+  let today = 0, lastHour = 0, last24h = 0, hourly = [], topPaths = [];
+  if (env.DB) {
+    try {
+      const sums = await env.DB.prepare(
+        `SELECT
+           SUM(CASE WHEN minute >= ? THEN requests ELSE 0 END) AS today,
+           SUM(CASE WHEN minute >= ? THEN requests ELSE 0 END) AS last_hour,
+           SUM(requests) AS last_24h
+         FROM api_traffic WHERE minute >= ?`,
+      ).bind(dayStart, hourAgo, dayAgo).first();
+      today = sums?.today || 0;
+      lastHour = sums?.last_hour || 0;
+      last24h = sums?.last_24h || 0;
+      const hours = await env.DB.prepare(
+        `SELECT substr(minute, 1, 13) || ':00:00.000Z' AS hour, SUM(requests) AS requests
+         FROM api_traffic WHERE minute >= ? GROUP BY hour ORDER BY hour`,
+      ).bind(dayAgo).all();
+      hourly = hours.results || [];
+      const paths = await env.DB.prepare(
+        `SELECT path, SUM(requests) AS requests FROM api_traffic
+         WHERE minute >= ? GROUP BY path ORDER BY requests DESC LIMIT 10`,
+      ).bind(dayAgo).all();
+      topPaths = paths.results || [];
+    } catch (_) { /* table not created yet: report zeros */ }
+  }
+  // Include this isolate's unflushed requests in today's count.
+  today += trafficPendingTotal;
+  lastHour += trafficPendingTotal;
+  const ratePerHour = lastHour;
+  const projectedDay = Math.round(ratePerHour * 24);
+  return {
+    quota,
+    today,
+    todayPercent: Math.round((today / quota) * 1000) / 10,
+    lastHour,
+    last24h,
+    ratePerHour,
+    projectedDay,
+    projectedPercent: Math.round((projectedDay / quota) * 1000) / 10,
+    hourly,
+    topPaths,
+    generatedAt: now.toISOString(),
+  };
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const path = new URL(request.url).pathname.replace(/\/+$/, '') || '/';
     if (path !== '/api' && !path.startsWith('/api/')) {
       return new Response(JSON.stringify({ error: 'API only' }), {
         status: 404,
         headers: corsHeaders(request, env),
       });
+    }
+
+    if (path === '/api/traffic' && request.method === 'GET') {
+      await flushTraffic(env);
+      const report = await trafficReport(env);
+      return new Response(JSON.stringify(report), {
+        status: 200,
+        headers: { ...Object.fromEntries(corsHeaders(request, env)), 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+      });
+    }
+
+    countTraffic(path);
+    if (trafficPendingTotal >= 50 || Date.now() - trafficLastFlush >= 30000) {
+      if (ctx?.waitUntil) ctx.waitUntil(flushTraffic(env));
+      else flushTraffic(env);
     }
 
     const handler = matchRoute(path);
