@@ -40,6 +40,21 @@ async function snapshotFromLeaderboard(env, date = new Date()) {
         null,
     }))
     .filter((entry) => entry.channelId);
+  // Self-heal split histories: a yt-only channel that later connected to
+  // Discord may still have rows under its old id (the connect-time relocate
+  // is best-effort and failed silently in the past). Merge old -> canonical
+  // before recording so the split cannot persist or reappear.
+  for (const entry of entries) {
+    const canonical = String(entry?.ytid ?? entry?.youtubeChannelId ?? "").trim();
+    const oldId = String(entry?.userId ?? entry?.id ?? "").trim();
+    if (canonical && oldId && canonical !== oldId) {
+      try {
+        await store.relocateChannelHistory(env, oldId, canonical);
+      } catch (error) {
+        console.error("Elo history self-heal relocate failed", error);
+      }
+    }
+  }
   const result = await store.recordSnapshot(env, mapped, date);
   return {
     written: result.written,

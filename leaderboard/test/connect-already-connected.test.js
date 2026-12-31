@@ -172,6 +172,14 @@ test("migrating a YouTube-only channel to Discord keeps its history under the ch
         bind(...params) { bound = params; return this; },
         async run() {
           if (/^CREATE TABLE IF NOT EXISTS/i.test(text) || /^CREATE INDEX IF NOT EXISTS/i.test(text)) return { success: true };
+          if (/^INSERT OR IGNORE INTO sub_history .* SELECT/i.test(text)) {
+            for (const r of [...rows.values()]) {
+              if (r.channel_id !== bound[1]) continue;
+              const key = `${bound[0]}:${r.snapped_at}`;
+              if (!rows.has(key)) rows.set(key, { ...r, channel_id: bound[0] });
+            }
+            return { success: true };
+          }
           if (/^INSERT OR IGNORE INTO sub_history/i.test(text)) {
             const key = `${bound[0]}:${bound[1]}`;
             if (!rows.has(key)) rows.set(key, { channel_id: bound[0], snapped_at: bound[1], subscribers: bound[2], name: bound[3], image: bound[4] });
@@ -194,7 +202,12 @@ test("migrating a YouTube-only channel to Discord keeps its history under the ch
           }
           throw new Error(`Unsupported all SQL: ${text}`);
         },
-        async first() { return null; },
+        async first() {
+          if (/^SELECT COUNT\(\*\) AS c FROM sub_history WHERE channel_id = \?/i.test(text)) {
+            return { c: [...rows.values()].filter((r) => r.channel_id === bound[0]).length };
+          }
+          return null;
+        },
       };
     },
     async batch(statements) { for (const s of statements) await s.run(); },
