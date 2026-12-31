@@ -99,7 +99,7 @@ function sanitizeString(value) {
  * The write for one hour bucket is a single atomic D1 batch (delete-then-insert
  * for that bucket) so a crash/timeout can never leave a partial snapshot; and
  * any previously glitched partial buckets + skipped hours are repaired by
- * carrying the last known values forward.
+ * interpolating linearly between the last known value and the next recorded one.
  *
  * Returns { written, at, channels, repaired, backfilled }.
  */
@@ -124,7 +124,7 @@ async function recordSnapshot(env, entries, date = new Date()) {
   }
 
   const before = await listHistory(env);
-  const { repaired, backfilled } = await repairHistory(env, db, before, bucket);
+  const { repaired, backfilled } = await repairHistory(env, db, before, bucket, clean);
 
   // Atomic replace of the current bucket: delete + all inserts in ONE batch.
   const statements = [
@@ -174,15 +174,17 @@ async function recordSnapshot(env, entries, date = new Date()) {
 /**
  * Repair the stored history in place:
  *  - Incomplete buckets (fewer channels than the full roster — caused by a
- *    glitched partial write) get the missing channels filled from the nearest
- *    earlier bucket that has them (carry-forward), so the hour is complete.
- *  - Skipped hours between consecutive buckets are re-created by carrying the
- *    last known value for every channel forward, so there are no gaps.
+ *    glitched partial write) get the missing channels filled by linear
+ *    interpolation between that channel's nearest earlier and later values.
+ *  - Skipped hours (e.g. snapshots lost while D1 was over its daily limit)
+ *    are re-created the same way once a new snapshot lands: each missing
+ *    hour is interpolated between the last recorded value before the gap
+ *    and the first value after it, instead of staying flat then jumping.
  *
  * Runs against the existing rows before the current bucket is written. Returns
  * { repaired, backfilled } counts.
  */
-async function repairHistory(env, db, rows, currentBucket) {
+async function repairHistory(env, db, rows, currentBucket, nextEntries = []) {
   // Group into buckets and keep the latest identity per channel.
   const byBucket = new Map();
   const channelMeta = new Map(); // channelId -> { name, image }
@@ -201,6 +203,37 @@ async function repairHistory(env, db, rows, currentBucket) {
 
   const roster = [...channelMeta.keys()]; // full set of channels ever seen
   const HOUR_MS = 60 * 60 * 1000;
+
+  // Known points per channel, including the snapshot about to be written at
+  // currentBucket — that is the "after" end a gap interpolates towards.
+  const knownPoints = new Map(); // channelId -> [{ ms, subscribers }] sorted
+  const addPoint = (channelId, snappedAt, subscribers) => {
+    const ms = Date.parse(snappedAt);
+    if (!Number.isFinite(ms)) return;
+    if (!knownPoints.has(channelId)) knownPoints.set(channelId, []);
+    knownPoints.get(channelId).push({ ms, subscribers: sanitizeNumber(subscribers, 0) });
+  };
+  for (const row of rows) addPoint(row.channelId, row.snappedAt, row.subscribers);
+  for (const entry of nextEntries) addPoint(entry.channelId, currentBucket, entry.subscribers);
+  for (const points of knownPoints.values()) points.sort((a, b) => a.ms - b.ms);
+
+  // Value for a channel at a missing time: linear interpolation between the
+  // nearest known points either side; carry-forward only when there is no
+  // later point yet (gap at the very end of history).
+  function interpolatedValue(channelId, snappedAt) {
+    const points = knownPoints.get(channelId) || [];
+    const ms = Date.parse(snappedAt);
+    let prev = null;
+    let next = null;
+    for (const point of points) {
+      if (point.ms < ms) prev = point;
+      else if (point.ms > ms) { next = point; break; }
+    }
+    if (!prev) return null;
+    if (!next || next.ms === prev.ms) return prev.subscribers;
+    const fraction = (ms - prev.ms) / (next.ms - prev.ms);
+    return Math.round(prev.subscribers + (next.subscribers - prev.subscribers) * fraction);
+  }
   const inserts = [];
 
   // 1) Repair incomplete buckets (fill missing channels from earlier values).
@@ -218,7 +251,7 @@ async function repairHistory(env, db, rows, currentBucket) {
         const filled = {
           channelId,
           snappedAt: bucket,
-          subscribers: sanitizeNumber(prev.subscribers, 0),
+          subscribers: interpolatedValue(channelId, bucket) ?? sanitizeNumber(prev.subscribers, 0),
           name: prev.name || meta.name || null,
           image: prev.image || meta.image || null,
         };
@@ -248,7 +281,7 @@ async function repairHistory(env, db, rows, currentBucket) {
     }
     prevBucket = existingBuckets[i] ?? nextBucket;
   }
-  // Fill each gap bucket from the latest values known before it.
+  // Fill each gap bucket by interpolating towards the next recorded value.
   for (const gap of gapBuckets) {
     const state = new Map();
     for (const bucket of existingBuckets) {
@@ -262,7 +295,7 @@ async function repairHistory(env, db, rows, currentBucket) {
       const filled = {
         channelId,
         snappedAt: gap,
-        subscribers: sanitizeNumber(prev.subscribers, 0),
+        subscribers: interpolatedValue(channelId, gap) ?? sanitizeNumber(prev.subscribers, 0),
         name: prev.name || meta.name || null,
         image: prev.image || meta.image || null,
       };
