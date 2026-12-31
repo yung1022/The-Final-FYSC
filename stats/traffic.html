@@ -176,7 +176,7 @@
         </div>
         <p class="muted" id="quota-text"></p>
         <h2 style="font-size:16px;margin:24px 0 4px">% of daily quota per hour (last 3 days)</h2>
-        <div id="chart" style="display:flex;align-items:flex-end;gap:3px;height:120px;margin-top:10px"></div>
+        <div id="chart" style="height:160px;margin-top:10px"></div>
         <h2 style="font-size:16px;margin:24px 0 4px">Top endpoints (last 24h)</h2>
         <table>
           <thead><tr><th>Endpoint</th><th class="num">Requests</th><th class="num">Share</th></tr></thead>
@@ -226,11 +226,35 @@
           document.getElementById("quota-text").textContent =
             `At the current rate the day would reach ${fmt(d.projectedDay)} requests — ${d.projectedPercent}% of the 100k quota.`;
           const hourly = d.hourly || [];
-          const max = Math.max(0.01, ...hourly.map((h) => h.percent));
-          document.getElementById("chart").innerHTML = hourly.map((h) =>
-            `<div title="${esc(new Date(h.hour).toLocaleString())}: ${fmt(h.requests)} requests (${h.percent}% of quota)"
-               style="flex:1;background:var(--cyan);opacity:.75;border-radius:3px 3px 0 0;height:${Math.max(2, (h.percent / max) * 100)}%"></div>`
-          ).join("") || '<p class="muted">No traffic recorded yet — counting starts when this is deployed.</p>';
+          if (!hourly.length) {
+            document.getElementById("chart").innerHTML =
+              '<p class="muted">No traffic recorded yet — counting starts when this is deployed.</p>';
+          } else {
+            const W = 720, H = 160, pad = { l: 44, r: 10, t: 10, b: 22 };
+            const max = Math.max(0.01, ...hourly.map((h) => h.percent));
+            const x = (i) => pad.l + (i / Math.max(1, hourly.length - 1)) * (W - pad.l - pad.r);
+            const y = (v) => H - pad.b - (v / max) * (H - pad.t - pad.b);
+            const points = hourly.map((h, i) => `${x(i)},${y(h.percent)}`).join(" ");
+            const area = `${pad.l},${H - pad.b} ${points} ${x(hourly.length - 1)},${H - pad.b}`;
+            const dots = hourly.map((h, i) =>
+              `<circle cx="${x(i)}" cy="${y(h.percent)}" r="2.5" fill="var(--cyan)"><title>${esc(new Date(h.hour).toLocaleString())}: ${fmt(h.requests)} requests (${h.percent}% of quota)</title></circle>`
+            ).join("");
+            const grid = [0, 0.5, 1].map((f) =>
+              `<line x1="${pad.l}" x2="${W - pad.r}" y1="${y(max * f)}" y2="${y(max * f)}" stroke="rgba(163,184,197,.18)"/>
+               <text x="${pad.l - 6}" y="${y(max * f) + 3}" fill="#a3b8c5" font-size="10" text-anchor="end">${(max * f).toFixed(2)}%</text>`
+            ).join("");
+            const first = new Date(hourly[0].hour).toLocaleDateString();
+            const last = new Date(hourly[hourly.length - 1].hour).toLocaleDateString();
+            document.getElementById("chart").innerHTML =
+              `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:100%" role="img" aria-label="Percent of daily quota per hour, last 3 days">
+                 ${grid}
+                 <polygon points="${area}" fill="rgba(101,219,255,.15)"/>
+                 <polyline points="${points}" fill="none" stroke="var(--cyan)" stroke-width="2"/>
+                 ${dots}
+                 <text x="${pad.l}" y="${H - 6}" fill="#a3b8c5" font-size="10">${esc(first)}</text>
+                 <text x="${W - pad.r}" y="${H - 6}" fill="#a3b8c5" font-size="10" text-anchor="end">${esc(last)}</text>
+               </svg>`;
+          }
           const total = Math.max(1, d.last24h);
           bodyEl.innerHTML = (d.topPaths || []).map((p) => `
             <tr><td>${esc(p.path)}</td><td class="num">${fmt(p.requests)}</td>
