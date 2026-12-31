@@ -50,6 +50,28 @@ const SCHEMA_STATEMENTS = [
 
 const schemaReady = new WeakSet();
 
+// Computed Elo data cache. sub_history only changes when the hourly snapshot
+// lands (or an admin repair runs), but every public Elo/gains/user/CSV request
+// used to re-read the WHOLE sub_history table via listHistory() to recompute
+// ratings. The stats pages poll every 60s, so one open tab cost
+// (rows in sub_history) D1 rows-read per minute -- enough to burn the
+// account-wide free-tier daily row-read limit on its own, and it grows by
+// ~95 rows/hour forever. Cache the computed result in the isolate, keyed by
+// the latest snapshot bucket: a cheap indexed MAX(snapped_at) check per
+// request, and the full scan happens at most once per bucket per isolate.
+let eloDataCache = { bucket: null, data: null };
+
+function invalidateEloDataCache() {
+  eloDataCache = { bucket: null, data: null };
+}
+
+async function latestSnapshotBucket(db) {
+  const row = await db
+    .prepare("SELECT MAX(snapped_at) AS latest FROM sub_history")
+    .first();
+  return row?.latest || null;
+}
+
 async function ensureSchema(env) {
   const db = getDb(env);
   if (typeof db.batch === "function") {
@@ -162,6 +184,7 @@ async function recordSnapshot(env, entries, date = new Date()) {
   } else {
     for (const s of statements) await s.run();
   }
+  invalidateEloDataCache();
   return {
     written: clean.length,
     at: bucket,
@@ -342,6 +365,7 @@ async function deleteFirstSnapshot(env) {
     .prepare("DELETE FROM sub_history WHERE snapped_at = ?")
     .bind(firstBucket)
     .run();
+  invalidateEloDataCache();
   return firstBucket;
 }
 
@@ -684,23 +708,29 @@ function summarizeChannel(snapshots, channelId) {
   };
 }
 
-/** Compute everything from the stored history. */
+/** Compute everything from the stored history (cached per snapshot bucket). */
 async function getEloData(env) {
+  const db = await withSchema(env);
+  const bucket = await latestSnapshotBucket(db);
+  if (bucket && eloDataCache.bucket === bucket && eloDataCache.data) {
+    return eloDataCache.data;
+  }
   const rows = await listHistory(env);
   const snapshots = computeStrictZeroSumElo(rows);
-  return {
+  const data = {
     snapshots,
     elo: summarizeElo(snapshots),
     hourlyGains: computeHourlyGains(snapshots),
     dailyGains: computeDailyGains(snapshots),
   };
+  if (bucket) eloDataCache = { bucket, data };
+  return data;
 }
 
 /** Per-user data (for the public user stats page). */
 async function getUserEloData(env, channelId) {
-  const rows = await listHistory(env);
-  const snapshots = computeStrictZeroSumElo(rows);
-  return summarizeChannel(snapshots, channelId);
+  const data = await getEloData(env);
+  return summarizeChannel(data.snapshots, channelId);
 }
 
 /**
@@ -727,6 +757,7 @@ async function relocateChannelHistory(env, fromId, toId) {
       .bind(to, r.snappedAt, r.subscribers, r.name, r.image),
   );
   statements.push(db.prepare("DELETE FROM sub_history WHERE channel_id = ?").bind(from));
+  invalidateEloDataCache();
   if (typeof db.batch === "function") {
     await db.batch(statements);
   } else {
@@ -741,7 +772,9 @@ async function repairHistoryNow(env) {
   const rows = await listHistory(env);
   const buckets = [...new Set(rows.map((r) => r.snappedAt))].sort();
   const last = buckets[buckets.length - 1] || hourBucket();
-  return repairHistory(env, db, rows, last);
+  const result = await repairHistory(env, db, rows, last);
+  invalidateEloDataCache();
+  return result;
 }
 
 module.exports = {
