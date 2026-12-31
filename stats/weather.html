@@ -742,10 +742,27 @@
         statusEl.textContent = `Updated ${formatTime(weather.generatedAt)}`;
       }
 
-      let iconImageCache = {};
+      const iconImageCache = {};
+      let iconRedrawQueued = false;
+      function queueIconRedraw() {
+        // Coalesce icon loads into ONE redraw. Previously every icon's load
+        // event redrew the whole chart, and each redraw attached fresh load
+        // listeners to the still-loading icons — a redraw storm that froze
+        // the page for seconds on entry.
+        if (iconRedrawQueued) return;
+        iconRedrawQueued = true;
+        requestAnimationFrame(() => {
+          iconRedrawQueued = false;
+          drawTemperatureChart(hourlyPoints);
+        });
+      }
       function createIconImage(iconCode) {
+        if (iconImageCache[iconCode]) return iconImageCache[iconCode];
         const image = new Image();
+        image.decoding = 'async';
+        image.addEventListener('load', queueIconRedraw, { once:true });
         image.src = `https://www.hko.gov.hk/images/HKOWxIconOutline/pic${iconCode}.png`;
+        iconImageCache[iconCode] = image;
         return image;
       }
 
@@ -828,14 +845,12 @@
         // column (spaced out when columns would overlap).
         // One icon per hour column; the strip scrolls instead of squeezing.
         points.forEach((point, index) => {
-          const image = iconImageCache[point.iconCode]
-            || (iconImageCache[point.iconCode] = createIconImage(point.iconCode));
+          const image = createIconImage(point.iconCode);
           const x = xAt(index) - iconSize / 2;
           if (image.complete && image.naturalWidth > 0) {
             context.drawImage(image, x, 6, iconSize, iconSize);
-          } else {
-            image.addEventListener('load', () => drawTemperatureChart(hourlyPoints), { once:true });
           }
+          // Not loaded yet: its single load listener queues one redraw.
         });
 
         const gradient = context.createLinearGradient(0, pad.top, 0, height - pad.bottom);
