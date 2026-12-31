@@ -157,14 +157,43 @@ async function flushTraffic(env) {
          ON CONFLICT(minute, path) DO UPDATE SET requests = requests + excluded.requests`,
       ).bind(key.slice(0, sep), key.slice(sep + 1), count);
     });
-    // Keep 8 days of minute buckets.
+    // Keep 3 days of minute buckets; anything older is deleted.
     statements.push(env.DB.prepare(
-      "DELETE FROM api_traffic WHERE minute < datetime('now', '-8 days')",
+      "DELETE FROM api_traffic WHERE minute < datetime('now', '-3 days')",
     ));
     await env.DB.batch(statements);
   } catch (error) {
     console.error('Traffic flush failed', error);
   }
+}
+
+
+function isTrafficAdmin(env, discordUserId) {
+  if (!discordUserId) return false;
+  const ids = [env.ADMIN_DISCORD_IDS, env.ADMIN_ACCESS_LIST]
+    .filter(Boolean).join(',').split(',').map((v) => v.trim()).filter(Boolean);
+  return ids.includes(String(discordUserId));
+}
+
+async function trafficAdminSession(request, env) {
+  const bearer = /^Bearer\s+(.+)$/i.exec(request.headers.get('Authorization') || '');
+  const cookie = /(?:^|;\s*)discord_session=([^;]+)/.exec(request.headers.get('Cookie') || '');
+  const token = bearer?.[1] || (cookie ? decodeURIComponent(cookie[1]) : null);
+  if (!token || !env.DISCORD_SESSION_SECRET) return null;
+  const [payload, signature] = token.split('.');
+  if (!payload || !signature) return null;
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(env.DISCORD_SESSION_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const bytes = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload)));
+  const expected = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  if (signature.length !== expected.length) return null;
+  let diff = 0;
+  for (let i = 0; i < signature.length; i++) diff |= signature.charCodeAt(i) ^ expected.charCodeAt(i);
+  if (diff !== 0) return null;
+  try {
+    const session = JSON.parse(new TextDecoder().decode(
+      Uint8Array.from(atob(payload.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))));
+    return isTrafficAdmin(env, session?.discordUserId) ? session : null;
+  } catch (_) { return null; }
 }
 
 async function trafficReport(env) {
@@ -173,6 +202,7 @@ async function trafficReport(env) {
   const dayStart = now.toISOString().slice(0, 10) + 'T00:00:00.000Z';
   const hourAgo = new Date(now.getTime() - 3600_000).toISOString();
   const dayAgo = new Date(now.getTime() - 86400_000).toISOString();
+  const threeDaysAgo = new Date(now.getTime() - 3 * 86400_000).toISOString();
   let today = 0, lastHour = 0, last24h = 0, hourly = [], topPaths = [];
   if (env.DB) {
     try {
@@ -189,8 +219,11 @@ async function trafficReport(env) {
       const hours = await env.DB.prepare(
         `SELECT substr(minute, 1, 13) || ':00:00.000Z' AS hour, SUM(requests) AS requests
          FROM api_traffic WHERE minute >= ? GROUP BY hour ORDER BY hour`,
-      ).bind(dayAgo).all();
-      hourly = hours.results || [];
+      ).bind(threeDaysAgo).all();
+      hourly = (hours.results || []).map((h) => ({
+        ...h,
+        percent: Math.round((h.requests / quota) * 10000) / 100,
+      }));
       const paths = await env.DB.prepare(
         `SELECT path, SUM(requests) AS requests FROM api_traffic
          WHERE minute >= ? GROUP BY path ORDER BY requests DESC LIMIT 10`,
@@ -229,6 +262,13 @@ export default {
     }
 
     if (path === '/api/traffic' && request.method === 'GET') {
+      // Traffic data (incl. endpoint breakdown) is admin-only.
+      if (!(await trafficAdminSession(request, env))) {
+        return new Response(JSON.stringify({ error: 'Admin access required' }), {
+          status: 403,
+          headers: { ...Object.fromEntries(corsHeaders(request, env)), 'Content-Type': 'application/json' },
+        });
+      }
       await flushTraffic(env);
       const report = await trafficReport(env);
       return new Response(JSON.stringify(report), {

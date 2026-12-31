@@ -175,7 +175,7 @@
           <div id="quota-bar" style="height:100%;width:0%;background:var(--cyan);transition:width .5s"></div>
         </div>
         <p class="muted" id="quota-text"></p>
-        <h2 style="font-size:16px;margin:24px 0 4px">Requests per hour (last 24h)</h2>
+        <h2 style="font-size:16px;margin:24px 0 4px">% of daily quota per hour (last 3 days)</h2>
         <div id="chart" style="display:flex;align-items:flex-end;gap:3px;height:120px;margin-top:10px"></div>
         <h2 style="font-size:16px;margin:24px 0 4px">Top endpoints (last 24h)</h2>
         <table>
@@ -207,6 +207,7 @@
       async function load() {
         try {
           const response = await window.FYSC_FETCH("/api/traffic", { cache: "no-store" });
+          if (response.status === 403) throw new Error("Admin only — log in with an admin Discord account to see traffic.");
           if (!response.ok) throw new Error(`Traffic API returned HTTP ${response.status}`);
           const d = await response.json();
           document.getElementById("cards").innerHTML =
@@ -222,10 +223,10 @@
           document.getElementById("quota-text").textContent =
             `At the current rate the day would reach ${fmt(d.projectedDay)} requests — ${d.projectedPercent}% of the 100k quota.`;
           const hourly = d.hourly || [];
-          const max = Math.max(1, ...hourly.map((h) => h.requests));
+          const max = Math.max(0.01, ...hourly.map((h) => h.percent));
           document.getElementById("chart").innerHTML = hourly.map((h) =>
-            `<div title="${esc(new Date(h.hour).toLocaleString())}: ${fmt(h.requests)}"
-               style="flex:1;background:var(--cyan);opacity:.75;border-radius:3px 3px 0 0;height:${Math.max(2, (h.requests / max) * 100)}%"></div>`
+            `<div title="${esc(new Date(h.hour).toLocaleString())}: ${fmt(h.requests)} requests (${h.percent}% of quota)"
+               style="flex:1;background:var(--cyan);opacity:.75;border-radius:3px 3px 0 0;height:${Math.max(2, (h.percent / max) * 100)}%"></div>`
           ).join("") || '<p class="muted">No traffic recorded yet — counting starts when this is deployed.</p>';
           const total = Math.max(1, d.last24h);
           bodyEl.innerHTML = (d.topPaths || []).map((p) => `
