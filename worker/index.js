@@ -168,39 +168,18 @@ async function flushTraffic(env) {
 }
 
 
-function isTrafficAdmin(env, discordUserId) {
-  if (!discordUserId) return false;
-  // ADMIN_DISCORD_IDS secret holds the admin Discord ID(s); extract digit
-  // runs so quotes/brackets/JSON formatting in the secret cannot break it.
-  const ids = [env.ADMIN_DISCORD_IDS, env.ADMIN_ACCESS_LIST]
-    .filter(Boolean).join(',').match(/\d{5,}/g) || [];
-  return ids.includes(String(discordUserId).trim());
-}
-
-async function trafficAdminSession(request, env) { // returns {session} or {reason}
-  const bearer = /^Bearer\s+(.+)$/i.exec(request.headers.get('Authorization') || '');
-  const cookie = /(?:^|;\s*)discord_session=([^;]+)/.exec(request.headers.get('Cookie') || '');
-  const token = bearer?.[1] || (cookie ? decodeURIComponent(cookie[1]) : null);
-  if (!token) return { reason: 'no_token' };
-  // Match discord-auth.js: sessions are signed with this fallback when the
-  // DISCORD_SESSION_SECRET binding is not set on the Worker.
-  const sessionSecret = env.DISCORD_SESSION_SECRET || 'dev-discord-session-secret';
-  const [payload, signature] = token.split('.');
-  if (!payload || !signature) return { reason: 'bad_token' };
-  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(sessionSecret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const bytes = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload)));
-  const expected = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-  if (signature.length !== expected.length) return { reason: 'bad_signature' };
-  let diff = 0;
-  for (let i = 0; i < signature.length; i++) diff |= signature.charCodeAt(i) ^ expected.charCodeAt(i);
-  if (diff !== 0) return { reason: 'bad_signature' };
-  try {
-    const session = JSON.parse(new TextDecoder().decode(
-      Uint8Array.from(atob(payload.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))));
-    return isTrafficAdmin(env, session?.discordUserId)
-      ? { session }
-      : { reason: 'not_admin', discordUserId: session?.discordUserId || null };
-  } catch (_) { return { reason: 'bad_token' }; }
+// Same admin check as the Daily FYSC admin panel: session from the
+// Authorization/Cookie header via getSessionFromRequest, then
+// store.isAdminUser against ADMIN_DISCORD_IDS / ADMIN_ACCESS_LIST.
+function trafficIsAdmin(request, env) {
+  const req = {
+    headers: {
+      authorization: request.headers.get('Authorization') || '',
+      cookie: request.headers.get('Cookie') || '',
+    },
+    env,
+  };
+  return api(dailyFysc).isAdmin(req);
 }
 
 async function trafficReport(env) {
@@ -276,9 +255,8 @@ export default {
 
     if (path === '/api/traffic' && request.method === 'GET') {
       // Traffic data (incl. endpoint breakdown) is admin-only.
-      const adminCheck = await trafficAdminSession(request, env);
-      if (!adminCheck.session) {
-        return new Response(JSON.stringify({ error: 'Admin access required', reason: adminCheck.reason, discordUserId: adminCheck.discordUserId || null }), {
+      if (!trafficIsAdmin(request, env)) {
+        return new Response(JSON.stringify({ error: 'Admin access required' }), {
           status: 403,
           headers: { ...Object.fromEntries(corsHeaders(request, env)), 'Content-Type': 'application/json' },
         });
