@@ -716,3 +716,34 @@ test("snapshot backfills skipped (missing) hours by carrying values forward", as
     else process.env.FIREBASE_DB_URL = originalDbUrl;
   }
 });
+test("snapshot interpolates missing hours once a new value is recorded", async () => {
+  const originalFetch = global.fetch;
+  const originalDbUrl = process.env.FIREBASE_DB_URL;
+  process.env.FIREBASE_DB_URL = "https://elo-interpolate-test.example";
+  let alphaSubs = 1000;
+  global.fetch = async (input) => {
+    if (String(input).endsWith("/leaderboard.json")) {
+      return {
+        ok: true,
+        json: async () => ({
+          a: { userId: "a", ytid: "UC_A", name: "Alpha", subscribers: alphaSubs },
+        }),
+      };
+    }
+    return { ok: false, status: 404 };
+  };
+  const env = { DB: createFakeD1() };
+  try {
+    await eloHandler.snapshotFromLeaderboard(env, new Date("2026-01-01T13:00:00.000Z"));
+    // 14:00 and 15:00 missing (e.g. D1 limit); next recorded value at 16:00.
+    alphaSubs = 1600;
+    await eloHandler.snapshotFromLeaderboard(env, new Date("2026-01-01T16:00:00.000Z"));
+    const at = (iso) => [...env.DB._rows.values()].find((r) => r.snapped_at === iso);
+    assert.equal(at("2026-01-01T14:00:00.000Z").subscribers, 1200);
+    assert.equal(at("2026-01-01T15:00:00.000Z").subscribers, 1400);
+  } finally {
+    global.fetch = originalFetch;
+    if (originalDbUrl === undefined) delete process.env.FIREBASE_DB_URL;
+    else process.env.FIREBASE_DB_URL = originalDbUrl;
+  }
+});
