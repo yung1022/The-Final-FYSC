@@ -11,6 +11,7 @@
     { href: "/stats/elo.html", label: "Elo" },
     { href: "/stats/hourly-gain.html", label: "Hourly gain" },
     { href: "/stats/daily-gain.html", label: "Daily gain" },
+    { href: "/stats/fastest-growth.html", label: "Fastest growth" },
     { href: "/stats/nationality.html", label: "Nationalities" },
     { href: "/stats/weather.html", label: "Weather" },
     { href: "/stats/battles.html", label: "Battles" },
