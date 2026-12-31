@@ -71,11 +71,11 @@ async function applyBearerSession(request, env, path) {
 
   const token = match[1];
   const [payload, signature] = token.split('.');
-  if (!payload || !signature) return null;
+  if (!payload || !signature) return { reason: 'bad_token' };
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const signatureBytes = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload)));
   const expected = Array.from(signatureBytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
-  if (signature.length !== expected.length) return null;
+  if (signature.length !== expected.length) return { reason: 'bad_signature' };
   let difference = 0;
   for (let index = 0; index < signature.length; index++) difference |= signature.charCodeAt(index) ^ expected.charCodeAt(index);
   if (difference !== 0) return null;
@@ -170,30 +170,35 @@ async function flushTraffic(env) {
 
 function isTrafficAdmin(env, discordUserId) {
   if (!discordUserId) return false;
+  // ADMIN_DISCORD_IDS secret holds the admin Discord ID(s); extract digit
+  // runs so quotes/brackets/JSON formatting in the secret cannot break it.
   const ids = [env.ADMIN_DISCORD_IDS, env.ADMIN_ACCESS_LIST]
-    .filter(Boolean).join(',').split(',').map((v) => v.trim()).filter(Boolean);
-  return ids.includes(String(discordUserId));
+    .filter(Boolean).join(',').match(/\d{5,}/g) || [];
+  return ids.includes(String(discordUserId).trim());
 }
 
-async function trafficAdminSession(request, env) {
+async function trafficAdminSession(request, env) { // returns {session} or {reason}
   const bearer = /^Bearer\s+(.+)$/i.exec(request.headers.get('Authorization') || '');
   const cookie = /(?:^|;\s*)discord_session=([^;]+)/.exec(request.headers.get('Cookie') || '');
   const token = bearer?.[1] || (cookie ? decodeURIComponent(cookie[1]) : null);
-  if (!token || !env.DISCORD_SESSION_SECRET) return null;
+  if (!token) return { reason: 'no_token' };
+  if (!env.DISCORD_SESSION_SECRET) return { reason: 'no_session_secret' };
   const [payload, signature] = token.split('.');
-  if (!payload || !signature) return null;
+  if (!payload || !signature) return { reason: 'bad_token' };
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(env.DISCORD_SESSION_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const bytes = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload)));
   const expected = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-  if (signature.length !== expected.length) return null;
+  if (signature.length !== expected.length) return { reason: 'bad_signature' };
   let diff = 0;
   for (let i = 0; i < signature.length; i++) diff |= signature.charCodeAt(i) ^ expected.charCodeAt(i);
-  if (diff !== 0) return null;
+  if (diff !== 0) return { reason: 'bad_signature' };
   try {
     const session = JSON.parse(new TextDecoder().decode(
       Uint8Array.from(atob(payload.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))));
-    return isTrafficAdmin(env, session?.discordUserId) ? session : null;
-  } catch (_) { return null; }
+    return isTrafficAdmin(env, session?.discordUserId)
+      ? { session }
+      : { reason: 'not_admin', discordUserId: session?.discordUserId || null };
+  } catch (_) { return { reason: 'bad_token' }; }
 }
 
 async function trafficReport(env) {
@@ -269,8 +274,9 @@ export default {
 
     if (path === '/api/traffic' && request.method === 'GET') {
       // Traffic data (incl. endpoint breakdown) is admin-only.
-      if (!(await trafficAdminSession(request, env))) {
-        return new Response(JSON.stringify({ error: 'Admin access required' }), {
+      const adminCheck = await trafficAdminSession(request, env);
+      if (!adminCheck.session) {
+        return new Response(JSON.stringify({ error: 'Admin access required', reason: adminCheck.reason, discordUserId: adminCheck.discordUserId || null }), {
           status: 403,
           headers: { ...Object.fromEntries(corsHeaders(request, env)), 'Content-Type': 'application/json' },
         });

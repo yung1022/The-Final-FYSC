@@ -207,7 +207,10 @@
       async function load() {
         try {
           const response = await window.FYSC_FETCH("/api/traffic", { cache: "no-store" });
-          if (response.status === 403) throw new Error("Admin only — log in with an admin Discord account to see traffic.");
+          if (response.status === 403) {
+            const info = await response.json().catch(() => ({}));
+            throw new Error(`Admin only (${info.reason || "forbidden"}${info.discordUserId ? ", your Discord ID " + info.discordUserId : ""}) — log in with an admin Discord account.`);
+          }
           if (!response.ok) throw new Error(`Traffic API returned HTTP ${response.status}`);
           const d = await response.json();
           document.getElementById("cards").innerHTML =
