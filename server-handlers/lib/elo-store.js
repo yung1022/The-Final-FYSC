@@ -41,6 +41,7 @@ const SCHEMA_STATEMENTS = [
     PRIMARY KEY (channel_id, snapped_at)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_sub_history_time ON sub_history(snapped_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_sub_history_channel ON sub_history(channel_id, snapped_at)`,
   `CREATE TABLE IF NOT EXISTS sub_history_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL,
@@ -746,24 +747,33 @@ async function relocateChannelHistory(env, fromId, toId) {
   const to = sanitizeString(toId);
   if (!from || !to || from === to) return 0;
   const db = await withSchema(env);
-  const rows = (await listHistory(env)).filter((r) => r.channelId === from);
-  if (rows.length === 0) return 0;
-  const statements = rows.map((r) =>
+  // SQL-only move. The previous version loaded the ENTIRE sub_history table
+  // (listHistory) and built one statement per row; on the live table that
+  // full scan is exactly what exhausts the D1 daily read limit, so the move
+  // failed (silently, behind the connect handler's catch) and history stayed
+  // split across the old and new ids.
+  const countRow = await db
+    .prepare("SELECT COUNT(*) AS c FROM sub_history WHERE channel_id = ?")
+    .bind(from)
+    .first();
+  const count = sanitizeNumber(countRow?.c, 0);
+  if (count === 0) return 0;
+  const statements = [
     db
       .prepare(
         `INSERT OR IGNORE INTO sub_history (channel_id, snapped_at, subscribers, name, image)
-         VALUES (?, ?, ?, ?, ?)`,
+         SELECT ?, snapped_at, subscribers, name, image FROM sub_history WHERE channel_id = ?`,
       )
-      .bind(to, r.snappedAt, r.subscribers, r.name, r.image),
-  );
-  statements.push(db.prepare("DELETE FROM sub_history WHERE channel_id = ?").bind(from));
-  invalidateEloDataCache();
+      .bind(to, from),
+    db.prepare("DELETE FROM sub_history WHERE channel_id = ?").bind(from),
+  ];
   if (typeof db.batch === "function") {
     await db.batch(statements);
   } else {
-    for (const s of statements) await s.run();
+    for (const stmt of statements) await stmt.run();
   }
-  return rows.length;
+  invalidateEloDataCache();
+  return count;
 }
 
 /** Repair existing history in place (partial buckets + missing hours). */

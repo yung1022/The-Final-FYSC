@@ -260,8 +260,10 @@ module.exports = async function handler(req, res) {
         try {
           await eloStore.relocateChannelHistory(req.env, userId, channel);
           await eloStore.relocateChannelHistory(req.env, legacyEntry?.userId, channel);
-        } catch (_) {
-          // Best-effort: never block the connect if the Elo DB is unavailable.
+        } catch (error) {
+          // Best-effort: never block the connect if the Elo DB is unavailable,
+          // but do not fail silently -- a split history is invisible otherwise.
+          console.error('Elo history relocate failed', error);
         }
         await ensureDefaultMembership(userId);
         await deleteFirebaseRecord(firebasePath);
@@ -476,8 +478,10 @@ module.exports = async function handler(req, res) {
       try {
         await eloStore.relocateChannelHistory(req.env, userId, channel);
         await eloStore.relocateChannelHistory(req.env, legacyEntry?.userId, channel);
-      } catch (_) {
-        // Best-effort: never block the connect if the Elo DB is unavailable.
+      } catch (error) {
+        // Best-effort: never block the connect if the Elo DB is unavailable,
+        // but do not fail silently -- a split history is invisible otherwise.
+        console.error('Elo history relocate failed', error);
       }
       await ensureDefaultMembership(userId);
       await deleteFirebaseRecord(firebasePath);
